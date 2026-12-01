@@ -66,6 +66,40 @@ export const annotationSchema = z.object({
     position: vec3,
     normal: vec3,
   }),
+  structure: z
+    .object({
+      id: z.string().min(1).max(60),
+      name: z.string().max(300),
+      latin: z.string().max(300),
+      kind: z.string().max(40),
+      ta98: z.string().max(40),
+      group: z.string().max(120),
+      wikipediaTitle: z.string().max(300),
+    })
+    .nullable()
+    .optional(),
+  wiki: z
+    .object({
+      title: z.string().max(300),
+      url: httpUrl,
+      revision: z.string().max(40),
+      extract: z.string().max(LIMITS.maxAnnotationDescription),
+      textUsed: z.boolean(),
+      image: z
+        .object({
+          assetId: z.string().min(1).max(80),
+          width: z.number().min(0),
+          height: z.number().min(0),
+          artist: z.string().max(500),
+          licence: z.string().max(120),
+          licenceUrl: z.string().max(2000),
+          sourceUrl: z.string().max(2000),
+        })
+        .nullable(),
+      fetchedAt: isoDate,
+    })
+    .nullable()
+    .optional(),
   createdAt: isoDate,
   updatedAt: isoDate,
 });

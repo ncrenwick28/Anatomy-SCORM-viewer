@@ -52,6 +52,19 @@ export function repairAnnotation(a: Obj, index: number, modelTitle: string, repo
     a.link = null;
   }
   if (isObj(a.anchor)) clamp(a.anchor, 'meshName', 300);
+  // Linked structure and Wikipedia data are optional extras: anything unusable is dropped, never the annotation.
+  if (a.structure !== undefined && a.structure !== null && (!isObj(a.structure) || typeof a.structure.id !== 'string' || !a.structure.id)) a.structure = null;
+  if (a.wiki !== undefined && a.wiki !== null) {
+    const w = isObj(a.wiki) ? a.wiki : null;
+    if (!w || typeof w.url !== 'string' || !sanitiseUrl(w.url)) {
+      a.wiki = null;
+    } else {
+      clamp(w, 'extract', LIMITS.maxAnnotationDescription);
+      clamp(w, 'title', 300);
+      if (w.image !== null && (!isObj(w.image) || typeof w.image.assetId !== 'string')) w.image = null;
+      if (isObj(w.image)) clamp(w.image, 'artist', 500);
+    }
+  }
 }
 
 /** Repairs a model record (typed or parsed JSON) in place. */

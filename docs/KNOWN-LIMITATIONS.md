@@ -22,6 +22,11 @@
 - Thumbnails and the viewer require WebGL 2. Very large models are limited by device memory; tablets may struggle above ~1.5 million triangles (warning shown).
 - The native "unsaved changes" browser prompt is verified at event level only; headless Chromium does not display it.
 
+**Anatomy database and Wikipedia**
+- About 4,200 of the 17,800 structures have a linked Wikipedia article (from Wikidata); the rest get names and ids only. Some links point to a broader article (e.g. "Left ventricle" → "Ventricle (heart)").
+- Wikipedia requests run in the author's browser; a network that blocks en.wikipedia.org or upload/thumb.wikimedia.org leaves annotations with the minimal card (a *Try again* button is shown). Images over 1.5 MB that Commons cannot scale (some animated GIFs) fall back to the page thumbnail or are left out.
+- "Read more" opens the article on Wikipedia; the full article is not stored in packages.
+
 **Content**
 - The demonstration models are schematic shapes, not anatomically accurate, and their text is placeholder content.
 

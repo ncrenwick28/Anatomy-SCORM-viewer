@@ -25,7 +25,7 @@ npm run build        # player → public/player, then the app → dist/
 npm run preview      # http://127.0.0.1:4173
 ```
 
-**Deploy:** copy `dist/` to any static web host (it uses relative URLs, so any sub-folder works). There is no server component, database, login or external service. Use HTTPS (or localhost) so the browser can grant persistent storage.
+**Deploy:** copy `dist/` to any static web host (it uses relative URLs, so any sub-folder works). There is no server component, login or account. The only external service is optional: when you link an annotation to a structure, the authoring app fetches a short description and image from Wikipedia (see below). Use HTTPS (or localhost) so the browser can grant persistent storage.
 
 ### Make a first package in five minutes
 1. Open the app → **Load demonstration models** (four schematic CC0 models) – or **Import models** to use your own `.glb` / `.gltf`.
@@ -42,6 +42,13 @@ Browsers will not load models when `index.html` is opened from disk. Serve it in
 npm run serve:package -- sample/anatomy-demo-package-scorm12.zip      # → http://127.0.0.1:8080/index.html
 ```
 Without an LMS the player says so ("Standalone mode… not sent to an LMS") and keeps progress in the browser only.
+
+## Anatomy names and Wikipedia descriptions
+When you type an annotation label, the editor suggests structures from an **offline anatomy database** (about 17,800 structures with English, Latin and abbreviated names, from FMA, Uberon and Wikidata). Arrow keys and Enter, or a click, pick one. Picking:
+1. **saves at once, with no network**: the label, the structure's id (e.g. `FMA:9466`), Latin name, TA98 id and a category;
+2. then, **in the background**, fetches the Wikipedia summary and a freely licensed image (Wikimedia Commons). The summary fills the description only if it is empty; otherwise *Use Wikipedia summary* replaces it. Fetching never blocks saving: if Wikipedia is unreachable you get *Try again*, and structures without an article keep a minimal card (names and ids).
+
+Text and images are stored in the project, so **exported packages never contact Wikipedia**. Every annotation that uses them shows the CC BY-SA 4.0 text credit, the image's author and licence, and a *Read more on Wikipedia* link. Summaries are cached per browser by structure id and article revision, and re-checked after 30 days. If the part name of a 3D mesh matches a structure (e.g. `Radial_artery_R.001`), the editor offers a one-click link. The database file (`public/anatomy/anatomy-names.v1.json.gz`, 0.7 MB) is loaded by the authoring app only on first use and is **not** included in packages; rebuild it from `data/anatomy/anatomy.sqlite.gz` with `python3 scripts/build-anatomy-index.py`.
 
 ## Where is my work stored?
 In your browser's **IndexedDB**, automatically, with a visible *Saved / Saving / Unsaved changes* indicator. It does **not** leave your computer, and it is **tied to this browser profile and web address**: clearing site data or using another browser loses it. Use **Backup → Download project backup** regularly; **Restore** can add to or replace the current project. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#storage-architecture-authoring).

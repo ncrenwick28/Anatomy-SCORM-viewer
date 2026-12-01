@@ -39,7 +39,7 @@ export function buildPreviewContent(config: ExportConfig, regions: Category[], s
         format: m.format,
         files,
         view: m.view,
-        annotations: m.annotations,
+        annotations: m.annotations.map((a) => (a.wiki?.image ? { ...a, wiki: { ...a.wiki, image: { ...a.wiki.image, src: `asset:${a.wiki.image.assetId}` } } } : a)),
         meshLabels: m.meshLabels,
         stats: { triangles: m.stats.triangles, meshCount: m.stats.meshCount, totalBytes: m.stats.totalBytes },
       };

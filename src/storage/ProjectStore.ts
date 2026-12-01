@@ -1,6 +1,6 @@
 import type { Category, ExportConfig, ModelRecord, Project } from '../shared/types';
 import { newId } from '../shared/ids';
-import { DEFAULT_REGIONS, DEFAULT_SYSTEMS, defaultExportConfig } from '../shared/types';
+import { DEFAULT_REGIONS, DEFAULT_SYSTEMS, defaultExportConfig, modelAssetIds } from '../shared/types';
 
 /**
  * Persistent storage in the browser's IndexedDB.
@@ -141,11 +141,10 @@ export class ProjectStore {
     if (target) {
       const project = (await wrap(tx.objectStore('meta').get('project'))) as Project | undefined;
       const keep = new Set<string>();
-      for (const m of all) if (m.id !== id) for (const a of m.assets) keep.add(a.id), m.thumbnailAssetId && keep.add(m.thumbnailAssetId);
+      for (const m of all) if (m.id !== id) for (const aid of modelAssetIds(m)) keep.add(aid);
       if (project?.exportConfig.logoAssetId) keep.add(project.exportConfig.logoAssetId);
       const assets = tx.objectStore('assets');
-      for (const a of target.assets) if (!keep.has(a.id)) assets.delete(a.id);
-      if (target.thumbnailAssetId && !keep.has(target.thumbnailAssetId)) assets.delete(target.thumbnailAssetId);
+      for (const aid of modelAssetIds(target)) if (!keep.has(aid)) assets.delete(aid);
     }
     await done(tx);
   }
@@ -242,10 +241,7 @@ export class ProjectStore {
     const models = (await wrap(tx.objectStore('models').getAll())) as ModelRecord[];
     const project = (await wrap(tx.objectStore('meta').get('project'))) as Project | undefined;
     const keep = new Set<string>();
-    for (const m of models) {
-      m.assets.forEach((a) => keep.add(a.id));
-      if (m.thumbnailAssetId) keep.add(m.thumbnailAssetId);
-    }
+    for (const m of models) for (const aid of modelAssetIds(m)) keep.add(aid);
     if (project?.exportConfig.logoAssetId) keep.add(project.exportConfig.logoAssetId);
     const cutoff = Date.now() - graceMs;
     let removed = 0;

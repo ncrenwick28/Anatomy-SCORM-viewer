@@ -4,6 +4,7 @@ import type { Annotation } from '../shared/types';
 import { sanitiseUrl, toPlainText } from '../shared/richtext';
 import type { MarkerState } from '../viewer/types';
 import { RichText } from './RichText';
+import { StructureNames, WikiCredit, WikiFigure } from './StructureInfo';
 
 export interface AnnotationListProps {
   annotations: Annotation[];
@@ -35,7 +36,7 @@ export function AnnotationList({ annotations, selectedId, onSelect, states, view
         if (!needle) return true;
         if (String(i + 1) === needle) return true;
         if (isConcealed?.(a)) return false; // searching must not leak concealed names
-        return a.label.toLowerCase().includes(needle) || a.category.toLowerCase().includes(needle) || toPlainText(a.description).toLowerCase().includes(needle);
+        return a.label.toLowerCase().includes(needle) || a.category.toLowerCase().includes(needle) || (a.structure?.latin ?? '').toLowerCase().includes(needle) || toPlainText(a.description).toLowerCase().includes(needle);
       });
   }, [annotations, q, cat, isConcealed]);
 
@@ -139,6 +140,7 @@ export function AnnotationDetail({ annotation: a, index, total, concealed, onRev
         <span className="ann-num ann-num--lg" aria-hidden="true">{index + 1}</span>
         <div className="ann-detail__title">
           <h3>{concealed ? `Structure ${index + 1}` : a.label}</h3>
+          {!concealed && <StructureNames annotation={a} />}
           <div className="ann-detail__meta">
             <span className="hint">{index + 1} of {total}</span>
             {!concealed && a.category && <span className="chip chip--accent">{a.category}</span>}
@@ -171,7 +173,9 @@ export function AnnotationDetail({ annotation: a, index, total, concealed, onRev
           </div>
         ) : (
           <>
+            <WikiFigure annotation={a} />
             {a.description.trim() ? <RichText text={a.description} /> : <p className="hint">No description has been added for this annotation.</p>}
+            <WikiCredit annotation={a} />
             {link && a.link && (
               <p className="ann-link">
                 <a href={link} target="_blank" rel="noopener noreferrer">
