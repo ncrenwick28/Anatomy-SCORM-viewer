@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleHelp, Crosshair, ListChecks, RotateCcw, SkipForward, Trophy, X, MinusCircle, Target } from 'lucide-react';
-import type { Annotation } from '../shared/types';
+import { annotationLayer, type Annotation } from '../shared/types';
 import { buildQuestionIds, countOptions, judgePick, resultMessage, summarise, type QuizAnswer } from '../shared/quiz';
 import { RichText } from '../ui/RichText';
 
@@ -66,7 +66,10 @@ export function useQuiz(annotations: Annotation[], inRegion?: (a: Annotation, hi
         setState((s) => ({ ...s, nudge: 'That click did not land on the model. Click directly on the structure.' }));
         return;
       }
-      const j = judgePick(current.id, annotations, hit, inRegion ? (a) => inRegion(a, hit) : undefined);
+      // Mesh keys only mean something within one model file, so only structures on the question's layer compete.
+      const layer = annotationLayer(current);
+      const pool = annotations.filter((a) => annotationLayer(a) === layer);
+      const j = judgePick(current.id, pool, hit, inRegion ? (a) => inRegion(a, hit) : undefined);
       record({ annotationId: current.id, outcome: j.correct ? 'correct' : 'wrong', clickedId: j.clickedId, method: 'model' });
     },
     [state.phase, current, annotations, record, inRegion],

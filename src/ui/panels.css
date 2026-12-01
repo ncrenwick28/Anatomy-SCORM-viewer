@@ -21,6 +21,7 @@
 .ann-text { flex: 1; min-width: 0; display: grid; }
 .ann-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ann-cat { font-size: 0.78rem; color: var(--text-muted); }
+.ann-layer { justify-self: start; margin-top: 2px; padding: 0 6px; border-radius: 99px; font-size: 0.72rem; color: var(--accent-ink, #0a4f63); background: var(--accent-soft, #e2f1f5); }
 .ann-flags { display: flex; gap: 6px; color: var(--text-muted); }
 .ann-flag { display: inline-grid; place-items: center; }
 .ann-flag--ok { color: var(--success); }

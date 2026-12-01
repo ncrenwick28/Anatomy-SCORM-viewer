@@ -1,4 +1,4 @@
-import type { Annotation, Category, CompletionRule, PlayerFeatures, ViewSettings } from './types';
+import type { Annotation, Category, CompletionRule, LayerTransform, PlayerFeatures, ViewSettings } from './types';
 
 /**
  * The data file embedded in an exported package (data/content.js assigns it to
@@ -22,6 +22,23 @@ export interface PackageModel {
   annotations: Annotation[];
   meshLabels: Record<string, string>;
   stats: { triangles: number; meshCount: number; totalBytes: number };
+  /** Deeper dissection layers, from the surface inwards (absent in older packages and models without layers). */
+  layers?: PackageLayer[];
+  /** Name of the model's own layer on the dissection slider. */
+  surfaceName?: string;
+}
+
+/** A dissection layer inside a package (see ModelLayer). */
+export interface PackageLayer {
+  id: string;
+  name: string;
+  entry: string;
+  format: 'glb' | 'gltf';
+  /** Every file of the layer, relative to the package root, keyed by its flat file name. */
+  files: Record<string, string>;
+  transform: LayerTransform;
+  hiddenMeshKeys: string[];
+  meshLabels: Record<string, string>;
 }
 
 export interface PackageContent {

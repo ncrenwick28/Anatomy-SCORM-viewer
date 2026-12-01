@@ -164,6 +164,11 @@ export interface Annotation {
   wiki?: WikiReference | null;
   /** Quiz answer area drawn around the structure (optional; without one the quiz uses the nearest marker on the clicked part). */
   region?: AnswerRegion | null;
+  /**
+   * Dissection layer the annotation is placed on (see ModelRecord.layers). Absent or null = the model's own
+   * (surface) layer. The anchor, answer area and mesh keys all refer to that layer's model file.
+   */
+  layerId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -171,9 +176,10 @@ export interface Annotation {
 /** Licence of Wikipedia article text. */
 export const WIKIPEDIA_TEXT_LICENCE = { name: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' } as const;
 
-/** Every asset a model refers to: its files, its thumbnail and annotation images. */
-export function modelAssetIds(m: Pick<ModelRecord, 'assets' | 'thumbnailAssetId' | 'annotations'>): string[] {
+/** Every asset a model refers to: its files, its dissection layers' files, its thumbnail and annotation images. */
+export function modelAssetIds(m: Pick<ModelRecord, 'assets' | 'thumbnailAssetId' | 'annotations' | 'layers'>): string[] {
   const ids = m.assets.map((a) => a.id);
+  for (const l of m.layers ?? []) for (const a of l.assets) ids.push(a.id);
   if (m.thumbnailAssetId) ids.push(m.thumbnailAssetId);
   for (const a of m.annotations ?? []) if (a.wiki?.image?.assetId) ids.push(a.wiki.image.assetId);
   return ids;
@@ -199,6 +205,50 @@ export interface ModelStats {
   extensionsUsed: string[];
 }
 
+/**
+ * Places a dissection layer's model in the space of the surface model: the layer's file is scaled (uniformly),
+ * rotated (Euler XYZ, degrees) and then moved by `position`.
+ */
+export interface LayerTransform {
+  position: Vec3;
+  /** Euler angles in degrees, applied in XYZ order. */
+  rotation: Vec3;
+  scale: number;
+}
+
+export const IDENTITY_LAYER_TRANSFORM: LayerTransform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 };
+
+/**
+ * A deeper dissection layer of a model: a separate model file (for example a scan of the same anatomical model
+ * with its outer parts removed) shown in place of the surface model when the learner moves the dissection
+ * slider. Layers are ordered from the surface inwards.
+ */
+export interface ModelLayer {
+  id: string;
+  name: string;
+  format: 'glb' | 'gltf';
+  entryName: string;
+  assets: AssetRef[];
+  stats: ModelStats;
+  /** Alignment with the surface model. */
+  transform: LayerTransform;
+  /** Structure keys (of this layer's file) hidden in the default view. */
+  hiddenMeshKeys: string[];
+  /** Author-supplied display names for this layer's structures (key → name). */
+  meshLabels: Record<string, string>;
+}
+
+/** Id used for the model's own (surface) layer wherever a layer id is needed. */
+export const SURFACE_LAYER_ID = 'surface';
+export const DEFAULT_SURFACE_LAYER_NAME = 'Surface';
+/** Most dissection layers one model can have (besides its surface). */
+export const MAX_LAYERS = 8;
+
+/** The layer an annotation belongs to, as a layer id (the surface layer is SURFACE_LAYER_ID). */
+export function annotationLayer(a: Pick<Annotation, 'layerId'>): string {
+  return a.layerId || SURFACE_LAYER_ID;
+}
+
 export interface ModelRecord {
   id: string;
   title: string;
@@ -219,6 +269,10 @@ export interface ModelRecord {
   annotations: Annotation[];
   /** Optional author-supplied display names for structures (key → name). */
   meshLabels: Record<string, string>;
+  /** Deeper dissection layers, from the surface inwards (optional; absent = none). */
+  layers?: ModelLayer[];
+  /** Name of the model's own (outermost) layer on the dissection slider. Absent = "Surface". */
+  surfaceName?: string;
   createdAt: string;
   updatedAt: string;
   /** Storage revision token, changed on every save; lets a stale browser tab detect that another tab saved first. */

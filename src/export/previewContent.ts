@@ -43,6 +43,16 @@ export function buildPreviewContent(config: ExportConfig, regions: Category[], s
         annotations: m.annotations.map((a) => (a.wiki?.image ? { ...a, wiki: { ...a.wiki, image: { ...a.wiki.image, src: `asset:${a.wiki.image.assetId}` } } } : a)),
         meshLabels: m.meshLabels,
         stats: { triangles: m.stats.triangles, meshCount: m.stats.meshCount, totalBytes: m.stats.totalBytes },
+        ...(m.layers?.length
+          ? {
+              surfaceName: m.surfaceName,
+              layers: m.layers.map((l) => {
+                const lf: Record<string, string> = {};
+                for (const a of l.assets) lf[a.name] = `asset:${a.id}`;
+                return { id: l.id, name: l.name, entry: lf[l.entryName], format: l.format, files: lf, transform: l.transform, hiddenMeshKeys: l.hiddenMeshKeys, meshLabels: l.meshLabels };
+              }),
+            }
+          : {}),
       };
     }),
     generator: { name: APP_NAME, version: APP_VERSION, builtAt: new Date().toISOString() },

@@ -17,10 +17,12 @@ export interface AnnotationListProps {
   searchable?: boolean;
   empty?: ReactNode;
   idPrefix?: string;
+  /** Name of the dissection layer an annotation is on, shown as a tag (models with layers only). */
+  layerName?: (a: Annotation) => string | null;
 }
 
 /** Searchable, keyboard-navigable annotation list (ArrowUp/Down, Home/End). */
-export function AnnotationList({ annotations, selectedId, onSelect, states, viewed, isConcealed, searchable = true, empty, idPrefix = 'ann' }: AnnotationListProps) {
+export function AnnotationList({ annotations, selectedId, onSelect, states, viewed, isConcealed, searchable = true, empty, idPrefix = 'ann', layerName }: AnnotationListProps) {
   const [q, setQ] = useState('');
   const listRef = useRef<HTMLUListElement>(null);
   const [cat, setCat] = useState<string | null>(null);
@@ -95,6 +97,7 @@ export function AnnotationList({ annotations, selectedId, onSelect, states, view
                   <span className="ann-text">
                     <span className="ann-label">{hidden ? `Structure ${i + 1}` : a.label}</span>
                     {!hidden && a.category && <span className="ann-cat">{a.category}</span>}
+                    {layerName?.(a) && <span className="ann-layer" title="Dissection layer">{layerName(a)}</span>}
                   </span>
                   <span className="ann-flags">
                     {viewed?.has(a.id) && <span title="Viewed" className="ann-flag ann-flag--ok"><Check size={15} aria-hidden="true" /><span className="sr-only">Viewed</span></span>}

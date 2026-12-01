@@ -39,7 +39,7 @@ export async function createBackup(store: ProjectStore, onProgress?: (done: numb
     else missing.push(id);
   }
   // A thumbnail can be regenerated, but a missing model file means the backup would be incomplete.
-  const missingModelFiles = models.filter((m) => m.assets.some((a) => missing.includes(a.id)));
+  const missingModelFiles = models.filter((m) => [...m.assets, ...(m.layers ?? []).flatMap((l) => l.assets)].some((a) => missing.includes(a.id)));
   if (missingModelFiles.length) {
     throw new BackupError(`Cannot create a complete backup: stored files are missing for ${missingModelFiles.map((m) => `"${m.title}"`).join(', ')}.`);
   }
@@ -130,6 +130,14 @@ export async function parseBackup(file: Blob): Promise<ParsedBackup> {
       if (a.size !== ref.size) throw new BackupError(`Model "${m.title}": file "${ref.name}" does not match its recorded size.`);
     }
     if (!m.assets.some((a) => a.name === m.entryName)) throw new BackupError(`Model "${m.title}": entry file "${m.entryName}" is not among its files.`);
+    for (const l of m.layers ?? []) {
+      for (const ref of l.assets) {
+        const a = byId.get(ref.id);
+        if (!a) throw new BackupError(`Model "${m.title}", layer "${l.name}" refers to a file that is not in the backup (${ref.name}).`);
+        if (a.size !== ref.size) throw new BackupError(`Model "${m.title}", layer "${l.name}": file "${ref.name}" does not match its recorded size.`);
+      }
+      if (!l.assets.some((a) => a.name === l.entryName)) throw new BackupError(`Model "${m.title}", layer "${l.name}": entry file "${l.entryName}" is not among its files.`);
+    }
     for (const a of m.annotations) {
       if (a.wiki?.image && !byId.has(a.wiki.image.assetId)) {
         warnings.push(`An image for annotation “${a.label}” in “${m.title}” is missing from the backup and was left out.`);
@@ -182,6 +190,7 @@ export async function restoreBackup(store: ProjectStore, parsed: ParsedBackup, m
     id: newId('model'),
     rev: newId('rev'),
     assets: m.assets.map((a) => ({ ...a, id: mapAsset(a.id) })),
+    ...(m.layers ? { layers: m.layers.map((l) => ({ ...l, assets: l.assets.map((a) => ({ ...a, id: mapAsset(a.id) })) })) } : {}),
     thumbnailAssetId: m.thumbnailAssetId ? mapAsset(m.thumbnailAssetId) : null,
     annotations: (m.annotations as ModelRecord['annotations']).map((a) =>
       a.wiki?.image ? { ...a, wiki: { ...a.wiki, image: { ...a.wiki.image, assetId: mapAsset(a.wiki.image.assetId) } } } : a,

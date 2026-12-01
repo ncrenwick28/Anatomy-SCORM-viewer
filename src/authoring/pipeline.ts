@@ -1,6 +1,6 @@
 import { newId, nowIso } from '../shared/ids';
 import { demoEntryToRecord, demoModelId, type DemoProject } from '../shared/demo';
-import { defaultViewSettings, DEFAULT_REGIONS, DEFAULT_SYSTEMS, LIMITS, type ModelRecord, type ModelStats } from '../shared/types';
+import { annotationLayer, defaultViewSettings, DEFAULT_REGIONS, DEFAULT_SYSTEMS, IDENTITY_LAYER_TRANSFORM, LIMITS, MAX_LAYERS, SURFACE_LAYER_ID, type ModelLayer, type ModelRecord, type ModelStats } from '../shared/types';
 import type { CameraView } from '../shared/types';
 import { prepareAssets, type ImportCandidate, type PreparedModelFiles } from '../storage/importer';
 import { ViewerCore } from '../viewer/ViewerCore';
@@ -145,6 +145,75 @@ export async function importCandidates(
   return out;
 }
 
+/**
+ * Stores a model file as a new deeper dissection layer of a model (appended below the deepest). It starts
+ * unaligned (identity transform); the workspace aligns it once it is loaded next to the surface.
+ */
+export async function addLayerFromCandidate(modelId: string, candidate: ImportCandidate, name: string, onProgress?: (stage: string, fraction: number | null) => void): Promise<ModelLayer> {
+  const model = useStudio.getState().models.find((m) => m.id === modelId);
+  if (!model) throw new Error('Model not found.');
+  if ((model.layers?.length ?? 0) >= MAX_LAYERS) throw new Error(`A model can have at most ${MAX_LAYERS} dissection layers.`);
+  if (candidate.errors.length) throw new Error(candidate.errors[0]);
+  const db = await getDb();
+  const endBusy = useStudio.getState().beginBusy();
+  const storedIds: string[] = [];
+  try {
+    onProgress?.('Checking files', null);
+    const prepared = await prepareAssets(candidate);
+    const { source, dispose } = sourceFromPrepared(prepared);
+    let info: LoadedModelInfo;
+    try {
+      info = await withOffscreenViewer((v) => v.loadModel(source, { onProgress: (p) => onProgress?.(p.stage === 'preparing' ? 'Preparing for annotation' : 'Reading model', p.fraction) }));
+    } finally {
+      dispose();
+    }
+    onProgress?.('Saving', null);
+    for (const a of prepared.assets) {
+      await db.putAsset({ id: a.ref.id, name: a.ref.name, mime: a.ref.mime, size: a.ref.size, blob: a.blob, createdAt: nowIso() });
+      storedIds.push(a.ref.id);
+    }
+    const layer: ModelLayer = {
+      id: newId('layer'),
+      name: name.trim().slice(0, LIMITS.maxTitle) || `Layer ${(model.layers?.length ?? 0) + 1}`,
+      format: prepared.format,
+      entryName: prepared.entryName,
+      assets: prepared.assets.map((a) => a.ref),
+      stats: { ...info.stats, totalBytes: prepared.totalBytes },
+      transform: { ...IDENTITY_LAYER_TRANSFORM, position: [0, 0, 0], rotation: [0, 0, 0] },
+      hiddenMeshKeys: [],
+      meshLabels: {},
+    };
+    useStudio.getState().updateModel(modelId, (m) => ({ ...m, layers: [...(m.layers ?? []), layer] }));
+    await useStudio.getState().flush();
+    return layer;
+  } catch (e) {
+    await db.deleteAssets(storedIds).catch(() => undefined);
+    throw e;
+  } finally {
+    endBusy();
+  }
+}
+
+/**
+ * Removes a dissection layer and the annotations placed on it, then deletes its files once the change is saved
+ * (and no other model, e.g. a duplicate, still uses them).
+ */
+export async function removeLayer(modelId: string, layerId: string): Promise<void> {
+  const model = useStudio.getState().models.find((m) => m.id === modelId);
+  const layer = model?.layers?.find((l) => l.id === layerId);
+  if (!model || !layer) return;
+  useStudio.getState().updateModel(modelId, (m) => ({
+    ...m,
+    layers: (m.layers ?? []).filter((l) => l.id !== layerId),
+    annotations: m.annotations.filter((a) => annotationLayer(a) !== layerId),
+  }));
+  await useStudio.getState().flush();
+  if (useStudio.getState().save.state !== 'saved') return; // the start-up sweep removes the files later
+  const stillUsed = new Set(useStudio.getState().models.flatMap((m) => [...m.assets, ...(m.layers ?? []).flatMap((l) => l.assets)].map((a) => a.id)));
+  const db = await getDb();
+  await db.deleteAssets(layer.assets.map((a) => a.id).filter((id) => !stillUsed.has(id))).catch(() => undefined);
+}
+
 /** Loads the bundled demonstration models (once). Returns how many were added. */
 export async function loadDemoContent(onProgress?: (p: ImportProgress) => void): Promise<number> {
   const base = import.meta.env.BASE_URL;
@@ -240,17 +309,28 @@ export async function deepCheckAnchors(models: ModelRecord[], onProgress?: (i: n
     onProgress?.(i, models.length, m.title);
     if (!m.annotations.length) continue;
     try {
-      const { source, dispose } = await openModelSource(m);
-      try {
-        const problems = await withOffscreenViewer(async (v) => {
-          await v.loadModel(source, {});
-          v.setAnnotations(m.annotations);
-          return v.verifyAnchors().filter((r) => !r.ok);
-        });
-        if (problems.length) result[m.id] = problems.map((p) => ({ annotationId: p.id, label: p.label, reason: p.reason ?? 'its position could not be verified.' }));
-      } finally {
-        dispose();
+      const problems: { id: string; label: string; ok: boolean; reason?: string }[] = [];
+      // Each layer is its own model file: check its annotations against it.
+      for (const layer of [null, ...(m.layers ?? [])]) {
+        const layerId = layer?.id ?? SURFACE_LAYER_ID;
+        const list = m.annotations.filter((a) => annotationLayer(a) === layerId);
+        if (!list.length) continue;
+        const { source, dispose } = await openModelSource(layer ?? m);
+        try {
+          problems.push(
+            ...(await withOffscreenViewer(async (v) => {
+              await v.loadModel(source, {});
+              v.setAnnotations(list);
+              return v.verifyAnchors().filter((r) => !r.ok);
+            })).map((p) => (layer ? { ...p, reason: `(on the “${layer.name}” layer) ${p.reason ?? ''}` } : p)),
+          );
+        } finally {
+          dispose();
+        }
       }
+      const orphaned = m.annotations.filter((a) => annotationLayer(a) !== SURFACE_LAYER_ID && !m.layers?.some((l) => l.id === annotationLayer(a)));
+      for (const a of orphaned) problems.push({ id: a.id, label: a.label, ok: false, reason: 'it is on a dissection layer that no longer exists.' });
+      if (problems.length) result[m.id] = problems.map((p) => ({ annotationId: p.id, label: p.label, reason: p.reason ?? 'its position could not be verified.' }));
     } catch (e) {
       result[m.id] = [{ annotationId: '', label: '(model)', reason: `the model could not be loaded for checking: ${(e as Error).message}` }];
     }
