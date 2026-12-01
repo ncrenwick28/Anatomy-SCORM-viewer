@@ -21,6 +21,8 @@ export interface ViewportProps {
   pickMode?: boolean;
   /** Quiz answer area drawn as an outline on the model. */
   region?: AnswerRegion | null;
+  /** How `region` is drawn: its outline (default) or a filled highlight. */
+  regionStyle?: 'outline' | 'fill';
   /** Fixes the camera (no rotate, pan or zoom) and hides the view controls. */
   cameraLocked?: boolean;
   /** When set, dragging over the model draws a freehand loop (instead of moving the camera); called with the loop in client coordinates. */
@@ -115,7 +117,7 @@ export function Viewport(props: ViewportProps) {
         viewer.setMarkersVisible(p.showMarkers);
         viewer.setShowHiddenMarkers(p.showHiddenMarkers);
         viewer.setPickMode(!!p.pickMode);
-        viewer.setRegionOverlay(p.region ?? null);
+        viewer.setRegionOverlay(p.region ?? null, p.regionStyle);
         viewer.setCameraLocked(!!p.cameraLocked);
         if (p.applySavedView !== false) viewer.resetView(false);
         setLoad({ status: 'ready' });
@@ -135,7 +137,7 @@ export function Viewport(props: ViewportProps) {
   useEffect(() => void viewerRef.current?.setMarkersVisible(props.showMarkers), [props.showMarkers]);
   useEffect(() => void viewerRef.current?.setShowHiddenMarkers(props.showHiddenMarkers), [props.showHiddenMarkers]);
   useEffect(() => void viewerRef.current?.setPickMode(!!props.pickMode), [props.pickMode]);
-  useEffect(() => void viewerRef.current?.setRegionOverlay(props.region ?? null), [props.region]);
+  useEffect(() => void viewerRef.current?.setRegionOverlay(props.region ?? null, props.regionStyle), [props.region, props.regionStyle]);
   useEffect(() => void viewerRef.current?.setCameraLocked(!!props.cameraLocked), [props.cameraLocked]);
   useEffect(() => void viewerRef.current?.setBackground(props.view.background as BackgroundSetting), [props.view.background]);
   useEffect(() => void viewerRef.current?.setLighting(props.view.lighting as LightingSettings), [props.view.lighting]);

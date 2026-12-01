@@ -144,6 +144,9 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
       expect(after).toEqual(st.before);
       await page.mouse.click(vp.x + vp.width / 2 + 10, vp.y + vp.height / 2 + 5);
       await expect(page.getByTestId('quiz-feedback')).toContainText('Correct!');
+      // The answer is revealed as a filled highlight of the area (not the outline).
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: { primary: () => { regionFillMeshes: () => number; regionOverlaySegments: () => number } } }).__ANATOMY_DEBUG__.primary().regionFillMeshes())).toBeGreaterThan(0);
+      expect(await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: { primary: () => { regionOverlaySegments: () => number } } }).__ANATOMY_DEBUG__.primary().regionOverlaySegments())).toBe(0);
     } else {
       await page.getByRole('button', { name: 'Skip' }).click();
     }

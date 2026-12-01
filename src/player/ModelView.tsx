@@ -206,6 +206,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
           showHiddenMarkers={!quizOn && showHidden}
           pickMode={quizOn && quiz.picking}
           cameraLocked={!!lockOutline}
+          regionStyle="fill"
           region={quizOn && quiz.selectedId ? quizPool.find((a) => a.id === quiz.selectedId)?.region ?? null : null}
           onPick={(r) => quizOn && quiz.picking && quiz.pick(r ? { meshKey: r.anchor.meshKey, position: r.anchor.position } : null)}
           view={model.view}
