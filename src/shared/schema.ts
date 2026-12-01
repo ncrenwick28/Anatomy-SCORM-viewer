@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DEFAULT_MIN_ACTIVE_MINUTES, LIMITS, MAX_MIN_ACTIVE_MINUTES, MAX_OUTLINE_POINTS, MAX_QUIZ_ALLOWANCE, MAX_REGION_OUTLINES, MIN_QUIZ_ALLOWANCE, SCHEMA_VERSION } from './types';
+import { DEFAULT_MIN_ACTIVE_MINUTES, LIMITS, MAX_LAYERS, MAX_MIN_ACTIVE_MINUTES, MAX_OUTLINE_POINTS, MAX_QUIZ_ALLOWANCE, MAX_REGION_OUTLINES, MIN_QUIZ_ALLOWANCE, SCHEMA_VERSION } from './types';
 
 /** Runtime validation of imported project data (backups, demo content). */
 
@@ -113,6 +113,7 @@ export const annotationSchema = z.object({
     .nullable()
     .optional(),
   region: answerRegionSchema.nullable().optional(),
+  layerId: z.string().max(80).nullable().optional(),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
@@ -135,6 +136,24 @@ export const modelStatsSchema = z.object({
   extensionsUsed: z.array(z.string().max(100)).max(100),
 });
 
+export const layerTransformSchema = z.object({
+  position: vec3,
+  rotation: vec3,
+  scale: finite.refine((v) => v > 0, 'scale must be positive'),
+});
+
+export const modelLayerSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(LIMITS.maxTitle),
+  format: z.enum(['glb', 'gltf']),
+  entryName: z.string().min(1).max(120),
+  assets: z.array(assetRefSchema).min(1).max(LIMITS.maxCompanionFiles + 1),
+  stats: modelStatsSchema,
+  transform: layerTransformSchema,
+  hiddenMeshKeys: z.array(z.string().max(200)).max(5000),
+  meshLabels: z.record(z.string().max(200), z.string().max(120)),
+});
+
 export const modelRecordSchema = z.object({
   id: z.string().min(1).max(80),
   title: z.string().min(1).max(LIMITS.maxTitle),
@@ -151,6 +170,8 @@ export const modelRecordSchema = z.object({
   view: viewSettingsSchema,
   annotations: z.array(annotationSchema).max(LIMITS.maxAnnotationsPerModel),
   meshLabels: z.record(z.string().max(200), z.string().max(120)),
+  layers: z.array(modelLayerSchema).max(MAX_LAYERS).optional(),
+  surfaceName: z.string().max(LIMITS.maxTitle).optional(),
   createdAt: isoDate,
   updatedAt: isoDate,
   rev: z.string().max(60).optional(),

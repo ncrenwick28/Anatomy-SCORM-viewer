@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
-import { ArrowLeft, Crosshair, Eye, EyeOff, Info, Layers, MapPin, Pencil, PlayCircle, Plus, Redo2, Save, Sun, Undo2 } from 'lucide-react';
+import { ArrowLeft, Crosshair, Eye, EyeOff, Info, Layers, Layers3, MapPin, Pencil, PlayCircle, Plus, Redo2, Save, Sun, Undo2 } from 'lucide-react';
 import { buildPreviewContent } from '../../export/previewContent';
 import { Player } from '../../player/Player';
 import { ProgressTracker } from '../../player/tracker';
 import { newId, nowIso } from '../../shared/ids';
-import { LIMITS, type Annotation, type AnnotationAnchor } from '../../shared/types';
+import { annotationLayer, DEFAULT_SURFACE_LAYER_NAME, LIMITS, SURFACE_LAYER_ID, type Annotation, type AnnotationAnchor } from '../../shared/types';
+import { DissectionSlider } from '../../ui/DissectionSlider';
 import { AnnotationList } from '../../ui/AnnotationPanel';
 import { useFullscreen } from '../../ui/hooks';
 import { StructurePanel } from '../../ui/StructurePanel';
-import { Viewport } from '../../ui/Viewport';
+import { Viewport, type ViewportLayer } from '../../ui/Viewport';
 import type { StructureNode } from '../../viewer/meshKeys';
 import type { MarkerState, ModelSource, PickResult } from '../../viewer/types';
 import type { ViewerCore } from '../../viewer/ViewerCore';
 import { AnnotationEditor } from '../components/AnnotationEditor';
 import { AppearancePanel } from '../components/AppearancePanel';
+import { completePairs, LayersPanel, matchSide, type MatchState } from '../components/LayersPanel';
 import { useConfirm } from '../components/Modal';
 import { ModelFormDialog, ModelInfoList } from '../components/ModelFormDialog';
 import { regenerateThumbnail } from '../pipeline';
@@ -58,6 +60,50 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   /** While drawing an answer area: whose, whether it adds to the existing outlines, whether the annotation was just added, and whether drags move the camera instead. */
   const [draw, setDraw] = useState<{ id: string; add: boolean; isNew: boolean; moveView: boolean } | null>(null);
 
+  // Dissection layers: the layer asked for, the one the viewer shows (lags while loading), alignment aids.
+  const [activeLayer, setActiveLayer] = useState(SURFACE_LAYER_ID);
+  const [shownLayer, setShownLayer] = useState(SURFACE_LAYER_ID);
+  const [alignId, setAlignId] = useState<string | null>(null);
+  const [ghost, setGhost] = useState({ on: false, opacity: 0.35 });
+  const [match, setMatch] = useState<MatchState | null>(null);
+  const [layerSources, setLayerSources] = useState<Record<string, ModelSource>>({});
+  const [camTick, setCamTick] = useState(0);
+  const pendingFocus = useRef<string | null>(null);
+  const layers = model?.layers ?? [];
+  const layerKey = layers.map((l) => `${l.id}:${l.assets.map((a) => a.id).join(',')}`).join('|');
+  const layerList = useMemo(() => [{ id: SURFACE_LAYER_ID, name: model?.surfaceName?.trim() || DEFAULT_SURFACE_LAYER_NAME }, ...layers.map((l) => ({ id: l.id, name: l.name.trim() || 'Layer' }))], [model?.surfaceName, layers]);
+  const shownLayerRecord = layers.find((l) => l.id === shownLayer) ?? null;
+
+  // Open each layer's files as blob URLs too.
+  useEffect(() => {
+    if (!model) return;
+    let alive = true;
+    const disposers: (() => void)[] = [];
+    setLayerSources({});
+    for (const l of model.layers ?? []) {
+      openModelSource(l).then(
+        (r) => {
+          if (!alive) return r.dispose();
+          disposers.push(r.dispose);
+          setLayerSources((s) => ({ ...s, [l.id]: r.source }));
+        },
+        (e) => alive && toast.error(`The layer “${l.name}” could not be opened: ${(e as Error).message}`),
+      );
+    }
+    return () => {
+      alive = false;
+      disposers.forEach((d) => d());
+    };
+  }, [modelId, layerKey]);
+  const vpLayers = useMemo<ViewportLayer[]>(
+    () => layers.map((l) => ({ id: l.id, source: layerSources[l.id] ?? null, sourceKey: `${l.id}:${l.assets.map((a) => a.id).join(',')}`, transform: l.transform, hiddenMeshKeys: l.hiddenMeshKeys })),
+    [layers, layerSources],
+  );
+  // A removed layer cannot stay shown.
+  useEffect(() => {
+    if (activeLayer !== SURFACE_LAYER_ID && !layers.some((l) => l.id === activeLayer)) setActiveLayer(SURFACE_LAYER_ID);
+  }, [activeLayer, layerKey]);
+
   // Open the model's files as blob URLs for the viewer.
   useEffect(() => {
     if (!model) return;
@@ -84,6 +130,10 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     setSelectedId(null);
     setMode('view');
     setViewDirty(false);
+    setActiveLayer(SURFACE_LAYER_ID);
+    setShownLayer(SURFACE_LAYER_ID);
+    setAlignId(null);
+    setMatch(null);
   }, [modelId]);
 
   const annotations = model?.annotations ?? [];
@@ -96,7 +146,9 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
       if (!model) return;
       if (model.annotations.length >= LIMITS.maxAnnotationsPerModel) return void toast.error(`A model can have at most ${LIMITS.maxAnnotationsPerModel} annotations.`);
       const now = nowIso();
-      const a: Annotation = { id: newId('ann'), label: `New annotation ${model.annotations.length + 1}`, description: '', category: '', link: null, required: true, anchor, createdAt: now, updatedAt: now };
+      // The marker sits on the layer being shown (its anchor refers to that layer's model file).
+      const layerId = viewerRef.current?.getActiveLayer() ?? SURFACE_LAYER_ID;
+      const a: Annotation = { id: newId('ann'), label: `New annotation ${model.annotations.length + 1}`, description: '', category: '', link: null, required: true, anchor, ...(layerId !== SURFACE_LAYER_ID ? { layerId } : {}), createdAt: now, updatedAt: now };
       // Typing the first label straight after creating merges into the creation step, so one Undo removes it.
       history.commit([...model.annotations, a], `${a.id}:label`);
       setSelectedId(a.id);
@@ -159,12 +211,29 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   };
 
   const onPick = (r: PickResult | null) => {
+    if (match) return onMatchPick(r);
     if (!r) {
       toast.info('That click did not land on the model. Click directly on its surface.');
       return;
     }
     if (mode === 'place') place(r.anchor);
     else if (mode === 'move') reposition(r.anchor);
+  };
+
+  /** Point matching for alignment: clicks alternate between the surface and the layer being aligned. */
+  const onMatchPick = (r: PickResult | null) => {
+    const v = viewerRef.current;
+    if (!v || !match || !r) return void toast.info('That click did not land on the model.');
+    const side = matchSide(match);
+    const id = side === 'surface' ? SURFACE_LAYER_ID : match.layerId;
+    if (v.getActiveLayer() !== id) return;
+    const p = v.pickLayerPoint(id, r.clientX, r.clientY);
+    if (!p) return void toast.info('That click did not land on the model.');
+    const pairs = match.pairs.slice();
+    if (side === 'surface') pairs.push({ surface: p.local });
+    else pairs[pairs.length - 1] = { ...pairs[pairs.length - 1], layer: p.local };
+    setMatch({ ...match, pairs });
+    setActiveLayer(side === 'surface' ? match.layerId : SURFACE_LAYER_ID);
   };
 
   const pickCentre = (kind: 'place' | 'move') => {
@@ -191,8 +260,23 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     }
     if (id) {
       setTab('annotations');
-      if (fromList) viewerRef.current?.ensureMarkerVisible(id);
+      // An annotation on another layer brings that layer up first.
+      const layer = annotationLayer(annotations.find((a) => a.id === id) ?? {});
+      if (layer !== viewerRef.current?.getActiveLayer()) {
+        pendingFocus.current = id;
+        setMatch(null);
+        setActiveLayer(layer);
+      } else if (fromList) viewerRef.current?.ensureMarkerVisible(id);
     }
+  };
+
+  const showLayer = (id: string) => {
+    setActiveLayer(id);
+    if (mode === 'move' || mode === 'draw') {
+      setMode('view');
+      setDraw(null);
+    }
+    if (selected && annotationLayer(selected) !== id) setSelectedId(null);
   };
 
   const saveView = async () => {
@@ -202,9 +286,15 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     try {
       const camera = v.getCameraView();
       const hidden = v.getIsolatedKey() !== null ? v.getEffectiveHiddenMeshKeys() : v.getHiddenKeys();
-      updateModel(model.id, (m) => ({ ...m, view: { ...m.view, camera, hiddenMeshKeys: hidden } }));
+      // Hidden structures belong to the layer shown; the camera and thumbnail to the model (from its surface).
+      const layerId = v.getActiveLayer();
+      updateModel(model.id, (m) =>
+        layerId === SURFACE_LAYER_ID
+          ? { ...m, view: { ...m.view, camera, hiddenMeshKeys: hidden } }
+          : { ...m, view: { ...m.view, camera }, layers: (m.layers ?? []).map((l) => (l.id === layerId ? { ...l, hiddenMeshKeys: hidden } : l)) },
+      );
       v.setDefaultView(camera);
-      await regenerateThumbnail(model.id, v);
+      await regenerateThumbnail(model.id, layerId === SURFACE_LAYER_ID && !ghost.on ? v : null);
       setViewDirty(false);
       setCameraChanged(false);
       setStructureChanged(false);
@@ -300,9 +390,23 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               showHiddenMarkers={showHidden}
               view={model.view}
               labelFor={labelFor}
-              pickMode={mode === 'place' || mode === 'move'}
+              pickMode={mode === 'place' || mode === 'move' || !!match}
               cameraLocked={mode === 'draw' && !!draw?.add}
               region={selected?.region ?? null}
+              regionLayer={selected ? annotationLayer(selected) : undefined}
+              layers={vpLayers}
+              activeLayer={activeLayer}
+              ghostLayer={ghost.on && alignId ? (shownLayer === alignId ? SURFACE_LAYER_ID : shownLayer === SURFACE_LAYER_ID ? alignId : null) : null}
+              ghostOpacity={ghost.opacity}
+              onLayerShown={(id, info, v) => {
+                setShownLayer(id);
+                setStructure(info.structure);
+                setTick((t) => t + 1);
+                setStructureChanged(false);
+                const focus = pendingFocus.current;
+                pendingFocus.current = null;
+                if (focus) setTimeout(() => v.ensureMarkerVisible(focus), 60);
+              }}
               onDrawLoop={mode === 'draw' && draw && !draw.moveView ? onDrawLoop : null}
               viewerRef={viewerRef}
               dracoPath={`${import.meta.env.BASE_URL}lib/draco/`}
@@ -320,9 +424,11 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                 setTick((t) => t + 1);
                 setViewDirty(true);
                 const v = viewerRef.current;
-                if (v) setStructureChanged(v.getIsolatedKey() !== null || JSON.stringify([...v.getHiddenKeys()].sort()) !== JSON.stringify([...model.view.hiddenMeshKeys].sort()));
+                const saved = shownLayerRecord ? shownLayerRecord.hiddenMeshKeys : model.view.hiddenMeshKeys;
+                if (v) setStructureChanged(v.getIsolatedKey() !== null || JSON.stringify([...v.getHiddenKeys()].sort()) !== JSON.stringify([...saved].sort()));
               }}
               onCameraMoved={() => {
+                if (match) setCamTick((t) => t + 1);
                 const v = viewerRef.current;
                 const base = baselineRef.current;
                 if (!v || !base) return;
@@ -340,6 +446,12 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                   {showMarkers && <button type="button" className="btn btn--sm" aria-pressed={showHidden} onClick={() => setShowHidden((v) => !v)} title="Show markers on the far side of the model as faint dashed circles">{showHidden ? <Eye /> : <EyeOff />} Markers behind</button>}
                 </div>
               }
+              overlayExtra={
+                <>
+                  <DissectionSlider layers={layerList} value={activeLayer} onChange={showLayer} disabled={!!match} disabledReason="Finish or cancel picking matching points first." />
+                  {match && <MatchDots match={match} viewer={viewerRef.current} tick={camTick} shown={shownLayer} />}
+                </>
+              }
             />
           )}
           {(mode === 'place' || mode === 'move') && (
@@ -347,6 +459,13 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               <strong>{mode === 'place' ? 'Click on the model to place the marker' : `Click the model to move “${selected?.label ?? 'the marker'}”`}</strong>
               <span>Drag to rotate first if the spot is not visible. Press Esc to cancel.</span>
               <button type="button" className="btn btn--sm" onClick={() => setMode('view')}>Cancel</button>
+            </div>
+          )}
+          {match && (
+            <div className="ws-banner" role="status" data-testid="match-banner">
+              <strong>{matchSide(match) === 'surface' ? `Point ${completePairs(match).length + 1}: click a landmark on the surface` : `Now click the same landmark on “${layers.find((l) => l.id === match.layerId)?.name ?? 'the layer'}”`}</strong>
+              <span>Rotate and zoom as needed; the view switches between the two models after each click.</span>
+              <button type="button" className="btn btn--sm" onClick={() => setMatch(null)}>Cancel</button>
             </div>
           )}
           {mode === 'draw' && draw && (
@@ -367,6 +486,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
             <Tabs.List className="tabs-list" aria-label="Panels">
               <Tabs.Trigger className="tab" value="annotations" data-testid="tab-annotations"><MapPin size={16} aria-hidden="true" /> Annotations <span className="pl-count">{annotations.length}</span></Tabs.Trigger>
               <Tabs.Trigger className="tab" value="structures" data-testid="tab-structures"><Layers size={16} aria-hidden="true" /> Structures</Tabs.Trigger>
+              <Tabs.Trigger className="tab" value="layers" data-testid="tab-layers"><Layers3 size={16} aria-hidden="true" /> Layers {layers.length > 0 && <span className="pl-count">{layers.length + 1}</span>}</Tabs.Trigger>
               <Tabs.Trigger className="tab" value="appearance" data-testid="tab-appearance"><Sun size={16} aria-hidden="true" /> Appearance</Tabs.Trigger>
               <Tabs.Trigger className="tab" value="info" data-testid="tab-info"><Info size={16} aria-hidden="true" /> Info</Tabs.Trigger>
             </Tabs.List>
@@ -375,6 +495,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               <div className="ws-ann-list">
                 <AnnotationList
                   annotations={annotations}
+                  layerName={layers.length ? (a) => layerList.find((l) => l.id === annotationLayer(a))?.name ?? 'Missing layer' : undefined}
                   selectedId={selectedId}
                   onSelect={(id) => select(id, true)}
                   states={states}
@@ -412,14 +533,35 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
             </Tabs.Content>
 
             <Tabs.Content value="structures" className="ws-tabpanel">
+              {layers.length > 0 && <p className="hint" style={{ marginBottom: 8 }}>Structures of the layer shown: <strong>{layerList.find((l) => l.id === shownLayer)?.name}</strong>. Use the dissection slider to edit another layer’s.</p>}
               <StructurePanel
                 viewer={viewerRef.current}
                 structure={structure}
-                labels={model.meshLabels}
+                labels={shownLayerRecord ? shownLayerRecord.meshLabels : model.meshLabels}
                 tick={tick}
-                onRename={(key, name) => updateModel(model.id, (m) => { const labels = { ...m.meshLabels }; if (name) labels[key] = name; else delete labels[key]; return { ...m, meshLabels: labels }; })}
+                onRename={(key, name) => {
+                  const edit = (labels: Record<string, string>) => { const next = { ...labels }; if (name) next[key] = name; else delete next[key]; return next; };
+                  const layerId = shownLayer;
+                  updateModel(model.id, (m) => (layerId === SURFACE_LAYER_ID ? { ...m, meshLabels: edit(m.meshLabels) } : { ...m, layers: (m.layers ?? []).map((l) => (l.id === layerId ? { ...l, meshLabels: edit(l.meshLabels) } : l)) }));
+                }}
               />
               <p className="hint" style={{ marginTop: 12 }}>Hidden structures are saved with the default view. Annotations on hidden structures are hidden too. Renaming only changes the name students see.</p>
+            </Tabs.Content>
+
+            <Tabs.Content value="layers" className="ws-tabpanel">
+              <LayersPanel
+                model={model}
+                viewer={viewerRef.current}
+                activeLayer={activeLayer}
+                shownLayer={shownLayer}
+                onShowLayer={showLayer}
+                alignId={alignId}
+                onAlignId={setAlignId}
+                ghost={ghost}
+                onGhost={setGhost}
+                match={match}
+                onMatch={setMatch}
+              />
             </Tabs.Content>
 
             <Tabs.Content value="appearance" className="ws-tabpanel">
@@ -445,5 +587,21 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
       </div>
       <ModelFormDialog modelId={model.id} open={editOpen} onOpenChange={setEditOpen} />
     </div>
+  );
+}
+
+/** Numbered dots on the points picked so far while aligning by matching points (on the model being shown). */
+function MatchDots({ match, viewer, tick, shown }: { match: MatchState; viewer: ViewerCore | null; tick: number; shown: string }) {
+  void tick;
+  if (!viewer) return null;
+  const side = shown === SURFACE_LAYER_ID ? 'surface' : 'layer';
+  return (
+    <>
+      {match.pairs.map((p, i) => {
+        const pt = p[side];
+        const at = pt ? viewer.projectLayerPoint(shown, pt) : null;
+        return at ? <span key={i} className={`match-dot match-dot--${side}`} style={{ left: at.x, top: at.y }} aria-hidden="true">{i + 1}</span> : null;
+      })}
+    </>
   );
 }

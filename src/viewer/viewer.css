@@ -138,3 +138,23 @@
 
 /* While placing or moving a marker, clicks must reach the surface even where an existing marker sits. */
 .av-viewer--picking .av-marker { pointer-events: none; }
+
+/* Dissection layers */
+.dissect {
+  position: absolute; z-index: 5; right: 12px; top: 50%; transform: translateY(-50%); width: 190px; padding: 10px 12px;
+  border-radius: 12px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(6px); color: #14232e;
+  box-shadow: 0 4px 16px rgba(20, 35, 46, 0.18), 0 0 0 1px rgba(20, 35, 46, 0.08); font-size: 0.85rem;
+}
+.dissect__head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.dissect__head > span { color: #50606c; }
+.dissect__count { margin-left: auto; font-size: 0.75rem; }
+.dissect__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 2px; }
+.dissect__range { width: 100%; accent-color: var(--av-accent, #0b6e8a); margin: 2px 0; }
+.dissect__ends { display: flex; justify-content: space-between; font-size: 0.72rem; color: #50606c; }
+.dissect__note { margin: 6px 0 0; font-size: 0.75rem; color: #50606c; }
+.av-loading--layer { inset: auto 50% 70px auto; transform: translateX(50%); padding: 10px 16px; border-radius: 12px; gap: 8px; box-shadow: 0 4px 16px rgba(20, 35, 46, 0.18); }
+.av-loading--layer .av-loading__bar { width: 160px; }
+.vp__layer-error { position: absolute; z-index: 7; left: 50%; bottom: 70px; transform: translateX(-50%); max-width: calc(100% - 24px); display: flex; gap: 10px; align-items: center; }
+@media (max-width: 720px) {
+  .dissect { top: auto; bottom: 64px; transform: none; width: 170px; }
+}

@@ -243,3 +243,54 @@ describe('backup and restore', () => {
     expect((await store.getModel(m.id))?.title).toBe('Sample model');
   });
 });
+
+describe('dissection layers in storage and backups', () => {
+  const layer = (id: string) => ({
+    id: 'layer-1',
+    name: 'Deep muscles',
+    format: 'glb' as const,
+    entryName: 'deep.glb',
+    assets: [{ id: `${id}-deep`, name: 'deep.glb', size: 4, mime: 'model/gltf-binary' }],
+    stats: { totalBytes: 4, triangles: 1, vertices: 3, meshCount: 1, materialCount: 1, textureCount: 0, boundsSize: [1, 1, 1] as [number, number, number], extensionsUsed: [] },
+    transform: { position: [1, 2, 3] as [number, number, number], rotation: [0, 90, 0] as [number, number, number], scale: 0.5 },
+    hiddenMeshKeys: ['0/1'],
+    meshLabels: { '0/0': 'Rotator cuff' },
+  });
+  async function seedLayered(id = 'model-1') {
+    const m = await seed(id);
+    const withLayer = { ...m, layers: [layer(id)], surfaceName: 'Skin', annotations: [] };
+    await store.putModels([withLayer]);
+    await store.putAsset({ id: `${id}-deep`, name: 'deep.glb', mime: 'model/gltf-binary', size: 4, blob: new Blob([new Uint8Array([7, 7, 7, 7])]), createdAt: 'x' });
+    return withLayer;
+  }
+
+  it('keeps layer files when deleting another model, and removes them with their model', async () => {
+    await seedLayered('model-1');
+    await seed('model-2');
+    await store.deleteModel('model-2');
+    expect(await store.getAsset('model-1-deep')).toBeDefined();
+    expect(await store.sweepOrphanAssets(0)).toBe(0);
+    await store.deleteModel('model-1');
+    expect(await store.getAsset('model-1-deep')).toBeUndefined();
+  });
+
+  it('backs up and restores layers (replace keeps them, merge remaps their file ids)', async () => {
+    const m = await seedLayered();
+    const backup = await createBackup(store);
+    const parsed = await parseBackup(backup.blob);
+    expect(parsed.manifest.models[0].layers?.[0].name).toBe('Deep muscles');
+    await restoreBackup(store, parsed, 'merge');
+    const copy = (await store.listModels()).find((x) => x.id !== m.id)!;
+    expect(copy.surfaceName).toBe('Skin');
+    expect(copy.layers?.[0].transform).toEqual(m.layers[0].transform);
+    expect(copy.layers?.[0].assets[0].id).not.toBe('model-1-deep');
+    expect(new Uint8Array(await (await store.getAsset(copy.layers![0].assets[0].id))!.blob.arrayBuffer())).toEqual(new Uint8Array([7, 7, 7, 7]));
+
+    (globalThis as unknown as { indexedDB: IDBFactory }).indexedDB = new IDBFactory();
+    const fresh = await ProjectStore.open('fresh-db');
+    await restoreBackup(fresh, await parseBackup(backup.blob), 'replace');
+    const restored = (await fresh.listModels())[0];
+    expect(restored.layers).toEqual(m.layers);
+    expect(await fresh.getAsset('model-1-deep')).toBeDefined();
+  });
+});

@@ -42,7 +42,7 @@ export interface BuiltPackage {
 export class PackageBuildError extends Error {}
 
 export function needsDraco(models: ModelRecord[]): boolean {
-  return models.some((m) => m.stats.extensionsUsed.includes('KHR_draco_mesh_compression'));
+  return models.some((m) => [m.stats, ...(m.layers ?? []).map((l) => l.stats)].some((s) => s.extensionsUsed.includes('KHR_draco_mesh_compression')));
 }
 
 const sizeOf = (d: Blob | Uint8Array) => (d instanceof Uint8Array ? d.length : d.size);
@@ -83,6 +83,20 @@ export async function buildScormPackage(input: BuildInput, onProgress?: (done: n
       files[ref.name] = path;
       addEntry(path, asset.blob, /\.(gltf)$/i.test(ref.name));
     }
+    const layers: NonNullable<PackageModel['layers']> = [];
+    for (const [li, l] of (m.layers ?? []).entries()) {
+      // Each layer gets its own folder: layer files often share names with the surface model's (e.g. "model.glb").
+      const lfiles: Record<string, string> = {};
+      for (const ref of l.assets) {
+        const asset = await input.readAsset(ref.id);
+        if (!asset) throw new PackageBuildError(`A stored file for layer "${l.name}" of "${m.title}" is missing (${ref.name}). Remove the layer and add it again, or restore a backup.`);
+        if (sizeOf(asset.blob) !== ref.size) throw new PackageBuildError(`The stored file "${ref.name}" for layer "${l.name}" of "${m.title}" does not match its recorded size and may be corrupted.`);
+        const path = `models/${dir}/layer-${li + 1}/${ref.name}`;
+        lfiles[ref.name] = path;
+        addEntry(path, asset.blob, /\.(gltf)$/i.test(ref.name));
+      }
+      layers.push({ id: l.id, name: l.name, entry: lfiles[l.entryName], format: l.format, files: lfiles, transform: l.transform, hiddenMeshKeys: l.hiddenMeshKeys, meshLabels: l.meshLabels });
+    }
     if (!m.thumbnailAssetId) throw new PackageBuildError(`"${m.title}" has no thumbnail. Generate thumbnails before exporting.`);
     const thumb = await input.readAsset(m.thumbnailAssetId);
     if (!thumb) throw new PackageBuildError(`The thumbnail for "${m.title}" is missing from storage.`);
@@ -121,6 +135,7 @@ export async function buildScormPackage(input: BuildInput, onProgress?: (done: n
       annotations,
       meshLabels: m.meshLabels,
       stats: { triangles: m.stats.triangles, meshCount: m.stats.meshCount, totalBytes: m.stats.totalBytes },
+      ...(layers.length ? { layers, surfaceName: m.surfaceName } : {}),
     });
     onProgress?.(packageModels.length, models.length, `Collecting ${m.title}`);
   }

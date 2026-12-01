@@ -158,3 +158,24 @@ export async function makeSameNameTextureGltf(): Promise<{ gltf: Uint8Array; res
   const { json, resources } = await new WebIO().writeJSON(doc, { basename: 'organ' });
   return { gltf: new TextEncoder().encode(JSON.stringify(json)), resources, jsonName: 'organ.gltf' };
 }
+
+/**
+ * A "deeper dissection layer" made from a GLB: the named top-level groups are removed (as if dissected away) and
+ * everything else is wrapped in a node that turns, scales and moves it, as a separately exported scan would be.
+ */
+export async function makeLayerGlb(srcBytes: Uint8Array, opts: { drop: string[]; rotationYDeg: number; scale: number; translation: [number, number, number] }): Promise<Uint8Array> {
+  const { NodeIO } = await import('@gltf-transform/core');
+  const io = new NodeIO();
+  const doc = await io.readBinary(srcBytes);
+  const scene = doc.getRoot().listScenes()[0];
+  const wrap = doc.createNode('Layer root');
+  const half = ((opts.rotationYDeg * Math.PI) / 180) / 2;
+  wrap.setRotation([0, Math.sin(half), 0, Math.cos(half)]).setScale([opts.scale, opts.scale, opts.scale]).setTranslation(opts.translation);
+  for (const n of scene.listChildren()) {
+    scene.removeChild(n);
+    if (opts.drop.includes(n.getName())) n.dispose();
+    else wrap.addChild(n);
+  }
+  scene.addChild(wrap);
+  return io.writeBinary(doc);
+}

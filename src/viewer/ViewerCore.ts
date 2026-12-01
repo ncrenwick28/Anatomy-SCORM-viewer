@@ -5,8 +5,8 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { insideWithAllowance, outlineSize, projectToOutline, simplifyOutline, type Pt } from '../shared/region';
-import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, CameraView, LightingSettings, RegionOutline, Vec3 } from '../shared/types';
-import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING } from '../shared/types';
+import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, CameraView, LayerTransform, LightingSettings, RegionOutline, Vec3 } from '../shared/types';
+import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING, SURFACE_LAYER_ID } from '../shared/types';
 import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, frameBox } from './framing';
 import { disposeModel, loadModelSource } from './loader';
 import { RegionFill } from './regionFill';
@@ -18,6 +18,16 @@ type Listener<K extends keyof ViewerEvents> = (payload: ViewerEvents[K]) => void
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rad = (d: number) => (d * Math.PI) / 180;
+
+/** A loaded model file: the surface model or one of its dissection layers. */
+interface LoadedLayer {
+  /** Carries the layer's alignment transform; the file's own scene is its only child. */
+  holder: THREE.Group;
+  root: THREE.Group;
+  info: LoadedModelInfo;
+  /** Centre of the file's bounds in its own space (the pivot for manual rotation and scaling). */
+  localCenter: Vec3;
+}
 
 interface Flight {
   start: number;
@@ -52,8 +62,12 @@ export class ViewerCore {
   private pmrem: THREE.PMREMGenerator | null = null;
   private envTexture: THREE.Texture | null = null;
 
+  /** Scene of the layer being shown (the surface model unless the dissection slider moved). */
   private root: THREE.Group | null = null;
   private wrapper = new THREE.Group();
+  private layers = new Map<string, LoadedLayer>();
+  private activeLayer = SURFACE_LAYER_ID;
+  private ghost: { id: string; materials: Map<THREE.Mesh, THREE.Material | THREE.Material[]>; material: THREE.Material } | null = null;
   private box = new THREE.Box3();
   private radius = 1;
   private boundsCenter = new THREE.Vector3();
@@ -75,6 +89,8 @@ export class ViewerCore {
   private regionMaterials: LineMaterial[] = [];
 
   private annotations: Annotation[] = [];
+  /** Numbers shown on markers, when they differ from the position in `annotations` (e.g. only one layer's are shown). */
+  private annotationNumbers = new Map<string, number>();
   private anchorMeshes = new Map<string, THREE.Mesh>();
   private selectedId: string | null = null;
   private showMarkers = true;
@@ -186,10 +202,16 @@ export class ViewerCore {
       disposeModel(result.root);
       throw new DOMException('Viewer disposed', 'AbortError');
     }
-    this.root = result.root;
-    this.wrapper.add(result.root);
-    this.structure = result.info.structure;
+    const holder = new THREE.Group();
+    holder.name = `layer:${SURFACE_LAYER_ID}`;
+    holder.add(result.root);
+    this.wrapper.add(holder);
     this.box = new THREE.Box3().setFromObject(result.root);
+    const c = this.box.getCenter(new THREE.Vector3());
+    this.layers.set(SURFACE_LAYER_ID, { holder, root: result.root, info: result.info, localCenter: [c.x, c.y, c.z] });
+    this.activeLayer = SURFACE_LAYER_ID;
+    this.root = result.root;
+    this.structure = result.info.structure;
     const sphere = this.box.getBoundingSphere(new THREE.Sphere());
     this.radius = Math.max(sphere.radius, 1e-4);
     this.boundsCenter.copy(sphere.center);
@@ -231,11 +253,14 @@ export class ViewerCore {
   }
 
   clearModel(): void {
-    if (this.root) {
-      this.wrapper.remove(this.root);
-      disposeModel(this.root);
-      this.root = null;
+    this.setGhostLayer(null);
+    for (const l of this.layers.values()) {
+      this.wrapper.remove(l.holder);
+      disposeModel(l.root);
     }
+    this.layers.clear();
+    this.activeLayer = SURFACE_LAYER_ID;
+    this.root = null;
     this.structure = [];
     this.pickables = [];
     this.meshKeyOf.clear();
@@ -245,6 +270,245 @@ export class ViewerCore {
     this.markers.clear();
     this.markerStates = {};
     this.markerStateSig = '';
+  }
+
+  // ─────────────────────────── dissection layers ───────────────────────────
+  /**
+   * Loads a deeper dissection layer (hidden until `setActiveLayer`). Its file is placed with `transform` so it
+   * lines up with the surface model. The camera, framing and bounds stay those of the surface model.
+   */
+  async loadLayer(id: string, source: ModelSource, transform: LayerTransform, opts: { onProgress?: (p: LoadProgress) => void; signal?: AbortSignal } = {}): Promise<LoadedModelInfo> {
+    if (id === SURFACE_LAYER_ID) throw new Error('The surface layer is loaded with loadModel().');
+    const result = await loadModelSource(source, { dracoPath: this.options.dracoPath, ...opts });
+    if (this.disposed || !this.layers.has(SURFACE_LAYER_ID)) {
+      disposeModel(result.root);
+      throw new DOMException(this.disposed ? 'Viewer disposed' : 'Surface model unloaded', 'AbortError');
+    }
+    this.removeLayer(id);
+    const holder = new THREE.Group();
+    holder.name = `layer:${id}`;
+    holder.visible = false;
+    holder.add(result.root);
+    const c = new THREE.Box3().setFromObject(result.root).getCenter(new THREE.Vector3());
+    this.wrapper.add(holder);
+    this.layers.set(id, { holder, root: result.root, info: result.info, localCenter: [c.x, c.y, c.z] });
+    this.setLayerTransform(id, transform);
+    return result.info;
+  }
+
+  hasLayer(id: string): boolean {
+    return this.layers.has(id);
+  }
+
+  getActiveLayer(): string {
+    return this.activeLayer;
+  }
+
+  /** Centre of a layer file's bounds in its own space (before its alignment transform). */
+  getLayerCenter(id: string): Vec3 | null {
+    return this.layers.get(id)?.localCenter ?? null;
+  }
+
+  removeLayer(id: string): void {
+    if (id === SURFACE_LAYER_ID) return;
+    const l = this.layers.get(id);
+    if (!l) return;
+    if (this.ghost?.id === id) this.setGhostLayer(null);
+    if (this.activeLayer === id) this.setActiveLayer(SURFACE_LAYER_ID);
+    this.wrapper.remove(l.holder);
+    disposeModel(l.root);
+    this.layers.delete(id);
+    this.markDirty(true);
+  }
+
+  /** Moves a layer into line with the surface model (see LayerTransform). */
+  setLayerTransform(id: string, t: LayerTransform): void {
+    const l = this.layers.get(id);
+    if (!l || id === SURFACE_LAYER_ID) return;
+    l.holder.position.set(t.position[0], t.position[1], t.position[2]);
+    l.holder.rotation.set(rad(t.rotation[0]), rad(t.rotation[1]), rad(t.rotation[2]), 'XYZ');
+    l.holder.scale.setScalar(t.scale);
+    l.holder.updateMatrixWorld(true);
+    if (id === this.activeLayer) {
+      this.buildRegionOverlay();
+      this.occlusionDirty = true;
+    }
+    this.markDirty(true);
+  }
+
+  /**
+   * Shows one layer in place of the others (the dissection slider). Structures, picking, markers and answer
+   * areas then refer to that layer's file; the camera does not move. Returns false if the layer is not loaded.
+   * Hidden structures are reset: the host applies the layer's own with setHiddenKeys().
+   */
+  setActiveLayer(id: string): boolean {
+    const next = this.layers.get(id);
+    if (!next) return false;
+    if (id === this.activeLayer && this.root === next.root) return true;
+    const prev = this.layers.get(this.activeLayer);
+    if (prev && this.ghost?.id !== this.activeLayer) prev.holder.visible = false;
+    if (this.ghost?.id === id) this.setGhostLayer(null);
+    next.holder.visible = true;
+    this.activeLayer = id;
+    this.root = next.root;
+    this.structure = next.info.structure;
+    this.meshKeyOf.clear();
+    next.root.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh) return;
+      const k = keyOf(next.root, o);
+      if (k !== null) this.meshKeyOf.set(o as THREE.Mesh, k);
+    });
+    this.hiddenKeys.clear();
+    this.isolatedKey = null;
+    next.root.traverse((o) => (o.visible = true));
+    this.rebuildPickables();
+    this.resolveAnchors();
+    this.occlusion.clear();
+    this.markers.clear();
+    this.markerStateSig = '';
+    this.buildRegionOverlay();
+    this.markDirty(true);
+    return true;
+  }
+
+  getLayerInfo(id: string): LoadedModelInfo | null {
+    return this.layers.get(id)?.info ?? null;
+  }
+
+  /**
+   * Draws another layer as a translucent "ghost" over the one being shown, to judge alignment (null removes it).
+   * The ghost is never picked and does not hide markers.
+   */
+  setGhostLayer(id: string | null, opacity = 0.35): void {
+    if (this.ghost && this.ghost.id !== id) {
+      const g = this.ghost;
+      const l = this.layers.get(g.id);
+      if (l) {
+        for (const [m, mat] of g.materials) m.material = mat;
+        if (g.id !== this.activeLayer) l.holder.visible = false;
+        // Restores per-structure visibility the ghost forced on.
+        if (g.id !== this.activeLayer) l.root.traverse((o) => (o.visible = true));
+      }
+      g.material.dispose();
+      this.ghost = null;
+    }
+    if (id && id !== this.activeLayer) {
+      const l = this.layers.get(id);
+      if (!l) return void this.markDirty();
+      if (!this.ghost) {
+        const material = new THREE.MeshStandardMaterial({ color: 0x4fb3ff, transparent: true, opacity, depthWrite: false, roughness: 0.6, side: THREE.DoubleSide });
+        const materials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+        l.root.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          materials.set(m, m.material);
+          m.material = material;
+          m.renderOrder = 5;
+        });
+        this.ghost = { id, materials, material };
+      }
+      (this.ghost.material as THREE.MeshStandardMaterial).opacity = opacity;
+      l.holder.visible = true;
+    }
+    this.markDirty();
+  }
+
+  /**
+   * Points spread evenly (by area) over a layer's surfaces, in the layer file's own space (before its alignment
+   * transform), as a flat xyz array. Used for automatic alignment. Deterministic for a given model.
+   */
+  sampleLayerPoints(id: string, count = 6000): Float64Array {
+    const l = this.layers.get(id);
+    if (!l) return new Float64Array(0);
+    l.holder.updateMatrixWorld(true);
+    const toLocal = l.holder.matrixWorld.clone().invert();
+    const tris: { a: THREE.Vector3; b: THREE.Vector3; c: THREE.Vector3; area: number }[] = [];
+    const meshes: THREE.Mesh[] = [];
+    l.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && (m.geometry as THREE.BufferGeometry).getAttribute('position')) meshes.push(m);
+    });
+    let total = 0;
+    // Cap the work on dense models: sample triangles with a stride, then by area.
+    const triCount = meshes.reduce((n, m) => n + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3, 0);
+    const stride = Math.max(1, Math.floor(triCount / 200_000));
+    for (const m of meshes) {
+      const mat = toLocal.clone().multiply(m.matrixWorld);
+      const pos = m.geometry.getAttribute('position');
+      const idx = m.geometry.index;
+      const n = (idx ? idx.count : pos.count) / 3;
+      for (let t = 0; t < n; t += stride) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        const a = new THREE.Vector3().fromBufferAttribute(pos, i0).applyMatrix4(mat);
+        const b = new THREE.Vector3().fromBufferAttribute(pos, i1).applyMatrix4(mat);
+        const c = new THREE.Vector3().fromBufferAttribute(pos, i2).applyMatrix4(mat);
+        const area = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).length() / 2;
+        if (!(area > 0)) continue;
+        total += area;
+        tris.push({ a, b, c, area });
+      }
+    }
+    const out = new Float64Array(tris.length ? count * 3 : 0);
+    if (!tris.length) return out;
+    let seed = 12345;
+    const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+    const cum = new Float64Array(tris.length);
+    let acc = 0;
+    tris.forEach((t, i) => (cum[i] = acc += t.area));
+    for (let k = 0; k < count; k++) {
+      const r = rand() * total;
+      let lo = 0;
+      let hi = cum.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cum[mid] < r) lo = mid + 1;
+        else hi = mid;
+      }
+      const t = tris[lo];
+      let u = rand();
+      let v = rand();
+      if (u + v > 1) {
+        u = 1 - u;
+        v = 1 - v;
+      }
+      out[k * 3] = t.a.x + u * (t.b.x - t.a.x) + v * (t.c.x - t.a.x);
+      out[k * 3 + 1] = t.a.y + u * (t.b.y - t.a.y) + v * (t.c.y - t.a.y);
+      out[k * 3 + 2] = t.a.z + u * (t.b.z - t.a.z) + v * (t.c.z - t.a.z);
+    }
+    return out;
+  }
+
+  /**
+   * The surface point under a client position on a given layer (shown or ghosted), in that layer file's own
+   * space and in world space. Used to pick matching points for alignment.
+   */
+  pickLayerPoint(id: string, clientX: number, clientY: number): { local: Vec3; world: Vec3 } | null {
+    const l = this.layers.get(id);
+    if (!l) return null;
+    const meshes: THREE.Mesh[] = [];
+    l.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && this.effectivelyVisible(o)) meshes.push(o as THREE.Mesh);
+    });
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(this.pointerToNdc(clientX, clientY), this.camera);
+    (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
+    const hit = this.raycaster.intersectObjects(meshes, false)[0];
+    if (!hit) return null;
+    l.holder.updateMatrixWorld(true);
+    const local = hit.point.clone().applyMatrix4(l.holder.matrixWorld.clone().invert());
+    return { local: [local.x, local.y, local.z], world: [hit.point.x, hit.point.y, hit.point.z] };
+  }
+
+  /** Client position of a point in a layer file's own space (null when behind the camera). */
+  projectLayerPoint(id: string, local: Vec3): { x: number; y: number } | null {
+    const l = this.layers.get(id);
+    if (!l) return null;
+    l.holder.updateMatrixWorld(true);
+    const p = new THREE.Vector3(...local).applyMatrix4(l.holder.matrixWorld).project(this.camera);
+    if (p.z > 1) return null;
+    return { x: ((p.x + 1) / 2) * this.width, y: ((1 - p.y) / 2) * this.height };
   }
 
   // ─────────────────────────── camera & views ───────────────────────────
@@ -489,7 +753,8 @@ export class ViewerCore {
 
   private effectivelyVisible(obj: THREE.Object3D): boolean {
     let cur: THREE.Object3D | null = obj;
-    while (cur && cur !== this.wrapper) {
+    // Stop at the layer holder: a layer can be hidden (another one is shown) without its structures counting as hidden.
+    while (cur && cur !== this.wrapper && cur !== this.root?.parent) {
       if (!cur.visible) return false;
       cur = cur.parent;
     }
@@ -550,8 +815,9 @@ export class ViewerCore {
   }
 
   // ───────────────────────────── annotations ─────────────────────────────
-  setAnnotations(list: Annotation[]): void {
+  setAnnotations(list: Annotation[], numbers?: Map<string, number>): void {
     this.annotations = list;
+    this.annotationNumbers = numbers ?? new Map();
     this.resolveAnchors();
     this.occlusionDirty = true;
     this.markDirty(true);
@@ -1105,10 +1371,11 @@ export class ViewerCore {
       if (!this.showMarkers) return;
       const selected = a.id === this.selectedId;
       if (occluded && !selected && !this.showHiddenMarkers) return;
+      const num = this.annotationNumbers.get(a.id) ?? i + 1;
       display.push({
         id: a.id,
-        num: i + 1,
-        label: labelFor(a, i),
+        num,
+        label: labelFor(a, num - 1),
         x: ((ndc.x + 1) / 2) * this.width,
         y: ((1 - ndc.y) / 2) * this.height,
         selected,

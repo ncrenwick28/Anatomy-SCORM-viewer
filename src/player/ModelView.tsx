@@ -2,13 +2,14 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, Eye, EyeOff, MapPin, Info, Layers, GraduationCap, Maximize2, Minimize2 } from 'lucide-react';
 import type { PackageContent, PackageModel } from '../shared/content';
-import { DEFAULT_QUIZ_ALLOWANCE, type Annotation } from '../shared/types';
+import { annotationLayer, DEFAULT_QUIZ_ALLOWANCE, DEFAULT_SURFACE_LAYER_NAME, SURFACE_LAYER_ID, type Annotation } from '../shared/types';
+import { DissectionSlider } from '../ui/DissectionSlider';
 import { AnnotationDetail, AnnotationList } from '../ui/AnnotationPanel';
 import { AssetResolverContext } from '../ui/Assets';
 import { useFullscreen } from '../ui/hooks';
 import { RichText } from '../ui/RichText';
 import { StructurePanel } from '../ui/StructurePanel';
-import { Viewport } from '../ui/Viewport';
+import { Viewport, type ViewportLayer } from '../ui/Viewport';
 import type { StructureNode } from '../viewer/meshKeys';
 import type { MarkerState, ModelSource } from '../viewer/types';
 import type { ViewerCore } from '../viewer/ViewerCore';
@@ -50,11 +51,29 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
   }, [selectedId]);
   const annotations = model.annotations;
   const hasAnnotations = annotations.length > 0;
-  // The quiz only asks about structures that are visible in the author's default view, so every question can be answered.
+
+  // Dissection layers: the surface model, then each deeper layer. The slider shows one at a time.
+  const layerList = useMemo(() => [{ id: SURFACE_LAYER_ID, name: model.surfaceName?.trim() || DEFAULT_SURFACE_LAYER_NAME }, ...(model.layers ?? []).map((l) => ({ id: l.id, name: l.name }))], [model]);
+  const hasLayers = layerList.length > 1;
+  const [activeLayer, setActiveLayer] = useState(SURFACE_LAYER_ID);
+  /** Layer the viewer actually shows (lags while a layer loads). */
+  const [shownLayer, setShownLayer] = useState(SURFACE_LAYER_ID);
+  const [layerSources, setLayerSources] = useState<Record<string, ModelSource>>({});
+  const pendingFocus = useRef<string | null>(null);
+  const layerNameOf = useCallback((a: Annotation) => (hasLayers ? layerList.find((l) => l.id === annotationLayer(a))?.name ?? null : null), [hasLayers, layerList]);
+  const hiddenFor = useCallback((layer: string) => (layer === SURFACE_LAYER_ID ? model.view.hiddenMeshKeys : model.layers?.find((l) => l.id === layer)?.hiddenMeshKeys ?? []), [model]);
+  const labelsFor = (layer: string) => (layer === SURFACE_LAYER_ID ? model.meshLabels : model.layers?.find((l) => l.id === layer)?.meshLabels ?? {});
+
+  // The quiz only asks about structures that are visible in the author's default view (of their layer), so every
+  // question can be answered.
   const quizPool = useMemo(() => {
-    const hidden = model.view.hiddenMeshKeys;
-    return annotations.filter((a) => !hidden.some((k) => a.anchor.meshKey === k || a.anchor.meshKey.startsWith(`${k}/`)));
-  }, [annotations, model.view.hiddenMeshKeys]);
+    return annotations.filter((a) => {
+      const layer = annotationLayer(a);
+      if (layer !== SURFACE_LAYER_ID && !model.layers?.some((l) => l.id === layer)) return false;
+      const hidden = hiddenFor(layer);
+      return !hidden.some((k) => a.anchor.meshKey === k || a.anchor.meshKey.startsWith(`${k}/`));
+    });
+  }, [annotations, model.layers, hiddenFor]);
   const allowance = content.quizAllowance ?? DEFAULT_QUIZ_ALLOWANCE;
   const inRegion = useCallback(
     (a: Annotation, hit: { meshKey: string; position: [number, number, number] }) => viewerRef.current?.regionContainsPoint(a.region, hit, allowance) ?? false,
@@ -63,6 +82,11 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
   const quiz = useQuiz(quizPool, inRegion);
   const quizAvailable = f.selfStudy && quizPool.length > 0;
   const quizOn = quizAvailable && tab === 'quiz';
+  // A question (or the answer being reviewed) about a structure on another layer brings that layer up.
+  const quizLayer = quizOn && (quiz.current || quiz.selectedId) ? annotationLayer(quiz.current ?? quizPool.find((a) => a.id === quiz.selectedId) ?? {}) : null;
+  useEffect(() => {
+    if (quizLayer) setActiveLayer(quizLayer);
+  }, [quizLayer]);
   const viewed = useMemo(() => new Set(state.progress.viewed[model.id] ?? []), [state.progress.viewed, model.id]);
 
   // Reset per-model state when switching models.
@@ -74,6 +98,9 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
     setStructure([]);
     setStates({});
     setTab('about');
+    setActiveLayer(SURFACE_LAYER_ID);
+    setShownLayer(SURFACE_LAYER_ID);
+    pendingFocus.current = null;
     headingRef.current?.focus();
     document.title = `${model.title} – ${content.title}`;
     return () => void (document.title = content.title);
@@ -91,6 +118,26 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
       alive = false;
     };
   }, [model, resolve]);
+
+  // …and every file of each dissection layer.
+  useEffect(() => {
+    let alive = true;
+    setLayerSources({});
+    for (const l of model.layers ?? []) {
+      Promise.all(Object.entries(l.files).map(async ([name, path]) => [name, await resolve(path)] as const)).then((pairs) => {
+        if (!alive) return;
+        const entryName = Object.keys(l.files).find((n) => l.files[n] === l.entry) ?? l.entry.split('/').pop()!;
+        setLayerSources((s) => ({ ...s, [l.id]: { entryName, format: l.format, urls: Object.fromEntries(pairs) } }));
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [model, resolve]);
+  const vpLayers = useMemo<ViewportLayer[]>(
+    () => (model.layers ?? []).map((l) => ({ id: l.id, source: layerSources[l.id] ?? null, sourceKey: `${model.id}:${l.id}`, transform: l.transform, hiddenMeshKeys: l.hiddenMeshKeys })),
+    [model, layerSources],
+  );
 
   // An annotation counts as "viewed" only once its label and description are actually on screen: the detail
   // card lives in the Annotations tab, so that tab must be showing. (The quiz does not count towards completion.)
@@ -118,21 +165,26 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
 
   // While a question about a structure with a drawn answer area is open, the model is fixed in the view the area
   // was drawn in (with the structures that were hidden then hidden again), so the learner cannot rotate it.
-  const lockOutline = quizOn && (quizPhase === 'asking' || quizPhase === 'feedback') ? quiz.current?.region?.outlines[0] ?? null : null;
-  const savedVisibility = useRef<{ hidden: string[]; isolated: string | null } | null>(null);
+  // (The question's layer must be showing first.)
+  const lockOutline = quizOn && (quizPhase === 'asking' || quizPhase === 'feedback') && quiz.current && annotationLayer(quiz.current) === shownLayer ? quiz.current.region?.outlines[0] ?? null : null;
+  const savedVisibility = useRef<{ hidden: string[]; isolated: string | null; layer: string } | null>(null);
   useEffect(() => {
     const v = viewerRef.current;
     if (!v) return;
     if (lockOutline) {
-      savedVisibility.current ??= { hidden: v.getHiddenKeys(), isolated: v.getIsolatedKey() };
+      if (savedVisibility.current && savedVisibility.current.layer !== v.getActiveLayer()) savedVisibility.current = null;
+      savedVisibility.current ??= { hidden: v.getHiddenKeys(), isolated: v.getIsolatedKey(), layer: v.getActiveLayer() };
       v.isolate(null);
       v.setHiddenKeys(lockOutline.hidden);
       v.showOutlineView(lockOutline, true);
     } else if (savedVisibility.current) {
       const saved = savedVisibility.current;
       savedVisibility.current = null;
-      v.setHiddenKeys(saved.hidden);
-      if (saved.isolated) v.isolate(saved.isolated);
+      // Only put back what was hidden on this same layer (another layer starts from its own default).
+      if (saved.layer === v.getActiveLayer()) {
+        v.setHiddenKeys(saved.hidden);
+        if (saved.isolated) v.isolate(saved.isolated);
+      }
     }
   }, [lockOutline]);
 
@@ -141,10 +193,15 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
       setSelectedId(id);
       // The detail card is in the Annotations tab (with or without the list), so always show it.
       if (id) setTab('annotations');
-      if (id && fromList) viewerRef.current?.ensureMarkerVisible(id);
+      // An annotation on another dissection layer brings that layer up first.
+      const layer = id ? annotationLayer(annotations.find((a) => a.id === id) ?? {}) : null;
+      if (id && layer && layer !== viewerRef.current?.getActiveLayer()) {
+        pendingFocus.current = id;
+        setActiveLayer(layer);
+      } else if (id && fromList) viewerRef.current?.ensureMarkerVisible(id);
       if (id) requestAnimationFrame(() => detailWrapRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
     },
-    [],
+    [annotations],
   );
 
   const selectedIdx = selectedId ? annotations.findIndex((a) => a.id === selectedId) : -1;
@@ -157,7 +214,8 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
   };
 
   const modelIdx = content.models.findIndex((m) => m.id === model.id);
-  const showStructures = f.structureList && structure.length > 0 && model.stats.meshCount > 1;
+  const showStructures = f.structureList && structure.length > 0 && (model.stats.meshCount > 1 || hasLayers);
+  const quizBusy = quizOn && (quizPhase === 'asking' || quizPhase === 'feedback');
   const regionNames = content.regions.filter((r) => model.regionIds.includes(r.id)).map((r) => r.name);
   const systemNames = content.systems.filter((s) => model.systemIds.includes(s.id)).map((s) => s.name);
 
@@ -177,6 +235,15 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
       )}
     </div>
   );
+  const slider = hasLayers ? (
+    <DissectionSlider
+      layers={layerList}
+      value={activeLayer}
+      onChange={setActiveLayer}
+      disabled={quizBusy}
+      disabledReason="The quiz shows the layer each question is about."
+    />
+  ) : null;
 
   return (
     <div className="pl-modelview">
@@ -213,10 +280,21 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
           dracoPath={dracoPath}
           viewerRef={viewerRef}
           fullscreen={f.fullscreen ? fullscreen : null}
-          overlay={overlay}
+          overlay={<>{overlay}{slider}</>}
+          layers={vpLayers}
+          activeLayer={activeLayer}
+          regionLayer={quizOn && quiz.selectedId ? annotationLayer(quizPool.find((a) => a.id === quiz.selectedId) ?? {}) : undefined}
           onLoaded={(info) => {
             setStructure(info.structure);
             tracker.openModel(model.id);
+          }}
+          onLayerShown={(id, info, v) => {
+            setShownLayer(id);
+            setStructure(info.structure);
+            setTick((t) => t + 1);
+            const focus = pendingFocus.current;
+            pendingFocus.current = null;
+            if (focus) setTimeout(() => v.ensureMarkerVisible(focus), 60);
           }}
           onMarkerClick={(id) => !quizOn && select(id)}
           onBackgroundClick={() => undefined}
@@ -259,7 +337,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
               <Tabs.Content value="annotations" className={`pl-tabpanel pl-tabpanel--ann ${selected ? 'has-selection' : ''} ${selected && detailExpanded ? 'is-expanded' : ''}`}>
                 {f.annotationList && !(selected && detailExpanded) && (
                   <div className="pl-ann-scroll">
-                    <AnnotationList annotations={annotations} selectedId={selectedId} onSelect={(id) => select(id, true)} states={states} viewed={content.completion === 'launch' ? undefined : viewed} idPrefix="pl-ann" />
+                    <AnnotationList annotations={annotations} selectedId={selectedId} onSelect={(id) => select(id, true)} states={states} viewed={content.completion === 'launch' ? undefined : viewed} idPrefix="pl-ann" layerName={hasLayers ? layerNameOf : undefined} />
                   </div>
                 )}
                 <div className="pl-ann-detail" ref={detailWrapRef}>
@@ -298,7 +376,8 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
 
             {showStructures && (
               <Tabs.Content value="structures" className="pl-tabpanel">
-                <StructurePanel viewer={viewerRef.current} structure={structure} labels={model.meshLabels} tick={tick} />
+                {hasLayers && <p className="hint">Structures of the layer shown now: <strong>{layerList.find((l) => l.id === shownLayer)?.name}</strong>.</p>}
+                <StructurePanel viewer={viewerRef.current} structure={structure} labels={labelsFor(shownLayer)} tick={tick} />
               </Tabs.Content>
             )}
           </Tabs.Root>

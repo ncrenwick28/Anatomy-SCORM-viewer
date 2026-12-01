@@ -62,6 +62,14 @@ export function runPreflight(input: PreflightInput): PreflightReport {
       if (!input.storedAssetIds.has(a.id)) add('error', 'missing-file', `"${m.title}": the stored file ${a.name} is missing.`, m.id, 'Re-import the model or restore a backup.');
     }
     if (!m.assets.some((a) => a.name === m.entryName)) add('error', 'missing-entry', `"${m.title}": the main model file is not recorded.`, m.id);
+    for (const l of m.layers ?? []) {
+      for (const a of l.assets) {
+        estimated += a.size;
+        if (!input.storedAssetIds.has(a.id)) add('error', 'missing-file', `"${m.title}", layer "${l.name}": the stored file ${a.name} is missing.`, m.id, 'Remove the layer and add its model again, or restore a backup.');
+      }
+    }
+    const allBytes = m.stats.totalBytes + (m.layers ?? []).reduce((s, l) => s + l.stats.totalBytes, 0);
+    if (m.layers?.length && allBytes > LIMITS.modelWarnBytes * 2) add('warning', 'large-layers', `"${m.title}" and its ${m.layers.length} dissection layer${m.layers.length > 1 ? 's' : ''} total ${(allBytes / 1048576).toFixed(1)} MB; students download every layer when they open the model.`, m.id);
     if (!m.thumbnailAssetId || !input.storedAssetIds.has(m.thumbnailAssetId)) add('warning', 'no-thumbnail', `"${m.title}": no thumbnail is stored. One will be generated from the default view during export.`, m.id);
     else estimated += 60_000;
     if (!m.title.trim()) add('error', 'no-model-title', 'A selected model has no title.', m.id);
@@ -93,7 +101,7 @@ export function runPreflight(input: PreflightInput): PreflightReport {
   }
   if (estimated > LIMITS.packageMaxBytes) add('error', 'package-too-large', `The package would be about ${(estimated / 1048576).toFixed(0)} MB, above the ${(LIMITS.packageMaxBytes / 1048576).toFixed(0)} MB ceiling.`, undefined, 'Remove models or optimise their textures.');
   else if (estimated > LIMITS.packageWarnBytes) add('warning', 'package-large', `The package will be roughly ${(estimated / 1048576).toFixed(0)} MB. Check your LMS's upload limit before uploading.`);
-  if (models.some((m) => m.stats.extensionsUsed.includes('KHR_draco_mesh_compression'))) add('info', 'draco', 'A selected model uses Draco compression; the decoder (about 0.6 MB) is included in the package.');
+  if (models.some((m) => [m.stats, ...(m.layers ?? []).map((l) => l.stats)].some((st) => st.extensionsUsed.includes('KHR_draco_mesh_compression')))) add('info', 'draco', 'A selected model uses Draco compression; the decoder (about 0.6 MB) is included in the package.');
 
   const errors = issues.filter((i) => i.level === 'error').length;
   const warnings = issues.filter((i) => i.level === 'warning').length;
