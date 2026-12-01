@@ -126,7 +126,10 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   const startDraw = (add: boolean) => {
     if (!selectedId) return;
     if (mode === 'draw' && draw?.id === selectedId) return endDraw();
-    setDraw({ id: selectedId, add, isNew: false, moveView: false });
+    const first = add ? annotations.find((x) => x.id === selectedId)?.region?.outlines[0] : undefined;
+    // Further areas are drawn in the first area's view (locked), so students see every area in the one quiz view.
+    if (first) viewerRef.current?.showOutlineView(first, false);
+    setDraw({ id: selectedId, add: !!first, isNew: false, moveView: false });
     setMode('draw');
   };
 
@@ -139,13 +142,16 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     const v = viewerRef.current;
     const target = draw && model?.annotations.find((x) => x.id === draw.id);
     if (!v || !model || !draw || !target) return endDraw();
-    const outline = v.outlineFromClientPoints(points);
+    let outline = v.outlineFromClientPoints(points);
+    const first = draw.add ? target.region?.outlines[0] : undefined;
+    // An added area shares the first area's view and hidden structures, which the quiz uses.
+    if (outline && first) outline = { ...outline, hidden: first.hidden, ...(first.view ? { view: first.view } : {}) };
     if (!outline) return void toast.info('That loop was too small. Drag all the way around the edge of the structure.');
     const outlines = draw.add && target.region ? [...target.region.outlines, outline] : [outline];
     const region = { outlines };
     history.commit(patchAnnotation(model.annotations, target.id, { region }));
     if (!v.regionContainsPoint(region, target.anchor, 0)) toast.info('The marker is outside the area you drew. Check that you drew around the right structure, or reposition the marker.');
-    else toast.ok(draw.add ? 'Outline added to the quiz answer area.' : 'Quiz answer area saved.');
+    else toast.ok(draw.add ? `Area added: a click in any of the ${outlines.length} areas counts.` : 'Quiz answer area saved.');
     setAnnounce('Quiz answer area saved.');
     const wasNew = draw.isNew;
     endDraw();
@@ -295,6 +301,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               view={model.view}
               labelFor={labelFor}
               pickMode={mode === 'place' || mode === 'move'}
+              cameraLocked={mode === 'draw' && !!draw?.add}
               region={selected?.region ?? null}
               onDrawLoop={mode === 'draw' && draw && !draw.moveView ? onDrawLoop : null}
               viewerRef={viewerRef}
@@ -344,10 +351,10 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
           )}
           {mode === 'draw' && draw && (
             <div className="ws-banner" role="status" data-testid="draw-banner">
-              <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
-              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : 'Students will see the model fixed in this exact view during the quiz. Press and drag one loop around the structure: inside it becomes the answer area. You can zoom with the wheel.'}</span>
+              <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : draw.add ? `Draw around another area of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”` : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
+              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : draw.add ? 'The view is fixed to the one the first area was drawn in, which is what students see. Press and drag one loop: a click in any area counts as correct.' : 'Students will see the model fixed in this exact view during the quiz. Press and drag one loop around the structure: inside it becomes the answer area. You can zoom with the wheel.'}</span>
               <span className="btn-row">
-                <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>
+                {!draw.add && <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>}
                 <button type="button" className="btn btn--sm" onClick={() => { const wasNew = draw.isNew; endDraw(); if (wasNew) labelRef.current?.focus(); }} data-testid="draw-skip">{draw.isNew ? 'Skip for now' : 'Cancel'}</button>
               </span>
             </div>

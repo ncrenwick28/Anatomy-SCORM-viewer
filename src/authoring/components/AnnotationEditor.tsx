@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { BookOpen, ListX, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, ListX, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { CONFIDENT, categoryForKind, labelFor, type AnatomyEntry, type Suggestion } from '../../shared/anatomy/names';
-import { LIMITS, type AnatomyStructureRef, type Annotation } from '../../shared/types';
+import { LIMITS, MAX_REGION_OUTLINES, type AnatomyStructureRef, type Annotation } from '../../shared/types';
 import { sanitiseUrl } from '../../shared/richtext';
 import { AssetResolverContext } from '../../ui/Assets';
 import { RichText } from '../../ui/RichText';
@@ -31,7 +31,7 @@ interface Props {
   onFocusOnModel: () => void;
   /** True while the author is drawing this annotation's quiz answer area. */
   drawing: boolean;
-  /** Start drawing the answer area; `add` keeps the existing outlines and adds one. */
+  /** Start drawing the answer area; `add` keeps the existing areas and adds another, drawn in the same view. */
   onDrawRegion: (add: boolean) => void;
   labelRef?: React.RefObject<HTMLInputElement | null>;
 }
@@ -215,7 +215,7 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
         <h4>Quiz answer area</h4>
         {a.region?.outlines.length ? (
           <p className="hint" data-testid="answer-area-status">
-            Drawn (shown in blue on the model). In the quiz, students see the model fixed in the view you drew it from, and a click inside the area counts as correct, adjusted by the allowance in the export settings.
+            Drawn: {a.region.outlines.length === 1 ? '1 area' : `${a.region.outlines.length} areas`} (shown in blue on the model). In the quiz, students see the model fixed in the view you drew from, and a click inside any area counts as correct, adjusted by the allowance in the export settings. Use “Add another area” for a structure that appears more than once, such as left and right.
           </p>
         ) : (
           <p className="hint" data-testid="answer-area-status">
@@ -223,9 +223,10 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
           </p>
         )}
         <div className="btn-row">
-          <button type="button" className="btn btn--sm" aria-pressed={drawing} onClick={() => onDrawRegion(false)} data-testid="region-draw"><Lasso /> {drawing ? 'Drawing… (Esc to cancel)' : a.region?.outlines.length ? 'Redraw' : 'Draw around the structure'}</button>
+          <button type="button" className="btn btn--sm" aria-pressed={drawing} onClick={() => onDrawRegion(false)} data-testid="region-draw"><Lasso /> {drawing ? 'Drawing… (Esc to cancel)' : a.region?.outlines.length ? (a.region.outlines.length > 1 ? 'Redraw all' : 'Redraw') : 'Draw around the structure'}</button>
           {!!a.region?.outlines.length && (
             <>
+              <button type="button" className="btn btn--sm" disabled={a.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => onDrawRegion(true)} title="Draw around another part that also counts as this structure, e.g. the other side. It is drawn in the same view as the first area." data-testid="region-add"><Plus /> Add another area</button>
               <button type="button" className="btn btn--sm btn--ghost" onClick={() => onChange({ region: null }, `${a.id}:region`)} data-testid="region-clear"><Eraser /> Remove</button>
             </>
           )}
