@@ -54,7 +54,7 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
 
   const { cx, cy } = await drawCircle(page, 50);
   await expect(page.getByTestId('draw-banner')).toBeHidden();
-  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (');
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn: ');
   await page.getByTestId('annotation-label').fill('Drawn area test');
   await waitSaved(page);
 
@@ -109,8 +109,43 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
   await page.getByTestId('region-clear').click();
   await expect(page.getByTestId('answer-area-status')).toContainText('Not drawn yet');
   await page.getByTestId('undo').click();
-  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (');
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn: ');
   expect((await annotations(page)).find((x) => x.id === a.id)!.region!.outlines[0]).toHaveProperty('view');
+
+  // A second area (e.g. the other side) is drawn in the first area's view, with the camera locked.
+  await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(30, 0));
+  await page.getByTestId('region-add').click();
+  await expect(page.getByTestId('draw-banner')).toContainText('another area');
+  await expect(page.getByTestId('draw-move-view')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reset view' })).toHaveCount(0);
+  const second = await page.evaluate(({ cx, cy }) => {
+    const v = (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary();
+    // Somewhere clear of the first area (radius 50), with room for a 25 px loop on the model.
+    for (let r = 90; r <= 220; r += 15)
+      for (let ang = 0; ang < 360; ang += 30) {
+        const x = cx + r * Math.cos((ang * Math.PI) / 180);
+        const y = cy + r * Math.sin((ang * Math.PI) / 180);
+        if ([[0, 0], [8, 8], [-8, -8], [8, -8], [-8, 8]].every(([dx, dy]) => v.pickAt(x + dx, y + dy))) return { x, y };
+      }
+    return null;
+  }, { cx, cy });
+  expect(second, 'a second spot on the model').not.toBeNull();
+  await page.mouse.move(second!.x + 25, second!.y);
+  await page.mouse.down();
+  for (let ang = 10; ang <= 360; ang += 10) await page.mouse.move(second!.x + 25 * Math.cos((ang * Math.PI) / 180), second!.y + 25 * Math.sin((ang * Math.PI) / 180));
+  await page.mouse.up();
+  await expect(page.getByTestId('answer-area-status')).toContainText('2 areas');
+  await waitSaved(page);
+  const two = (await annotations(page)).find((x) => x.id === a.id)!;
+  expect(two.region!.outlines.length).toBe(2);
+  const both = await page.evaluate(({ r, cx, cy, s }) => {
+    const v = (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary();
+    const one = v.pickAt(cx + 5, cy + 5)!;
+    const other = v.pickAt(s.x + 3, s.y + 3)!;
+    return { first: v.regionContainsPoint(r, one, 0), second: v.regionContainsPoint(r, other, 0), secondOnly: v.regionContainsPoint({ outlines: [r!.outlines[1]] }, other, 0) };
+  }, { r: two.region, cx, cy, s: second! });
+  expect(both).toEqual({ first: true, second: true, secondOnly: true });
+  expect(JSON.stringify((two.region!.outlines[1] as unknown as { view: unknown }).view)).toBe(JSON.stringify((two.region!.outlines[0] as unknown as { view: unknown }).view));
 
   // Student preview: for this question the model is fixed in the drawing view and a click inside the area is correct.
   await waitSaved(page);
