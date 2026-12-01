@@ -33,7 +33,7 @@
 .ann-detail__title { flex: 1; min-width: 0; }
 .ann-detail__title h3 { font-size: 1.1rem; overflow-wrap: anywhere; }
 .ann-detail__meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
-.ann-detail__body { padding: 4px 16px 12px; overflow: auto; min-height: 0; font-size: 0.97rem; }
+.ann-detail__body { padding: 4px 16px 12px; overflow: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; font-size: 0.97rem; line-height: 1.5; }
 .ann-detail__foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 14px 14px; border-top: 1px solid var(--border); }
 .ann-nav { display: flex; gap: 8px; }
 .ann-note { margin: 0 14px 8px; align-items: center; flex-wrap: wrap; }
@@ -57,7 +57,7 @@
 .struct-names { margin-top: 2px; font-size: 0.88rem; color: var(--text-muted); overflow-wrap: anywhere; }
 .struct-names__latin { font-style: italic; }
 .wiki-figure { margin: 0 0 10px; }
-.wiki-figure img, .wiki-figure__ph { display: block; max-width: 100%; max-height: 220px; width: auto; height: auto; margin: 0 auto; border-radius: var(--radius-sm); background: #fff; object-fit: contain; }
+.wiki-figure img, .wiki-figure__ph { display: block; max-width: 100%; max-height: 200px; width: auto; height: auto; margin: 0 auto; border-radius: var(--radius-sm); background: #fff; object-fit: contain; }
 .wiki-figure__ph { width: 100%; height: 140px; }
 .wiki-credit { font-size: 0.8rem; color: var(--text-muted); margin-top: 6px; overflow-wrap: anywhere; }
 .wiki-credit a { color: inherit; text-decoration: underline; }

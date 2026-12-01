@@ -176,6 +176,14 @@ test.describe.serial('anatomy database autocomplete and Wikipedia descriptions',
       await expect.poll(() => detail.locator('.wiki-figure img').evaluate((i: HTMLImageElement) => (i.complete ? i.naturalWidth : 0))).toBe(32);
       await expect(detail.getByTestId('wiki-credit')).toContainText('CC BY-SA 4.0');
       await expect(detail.getByRole('link', { name: /Read more on Wikipedia/ })).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Ventricle_(heart)');
+      // The card scrolls as a whole and can take the whole panel (Nick's report: the text was cut off)
+      const card = student.locator('.pl-ann-detail .ann-detail');
+      expect(await card.evaluate((e) => e.clientHeight)).toBeGreaterThan(250);
+      await student.getByTestId('detail-expand').click();
+      await expect(student.locator('.pl-ann-scroll')).toHaveCount(0);
+      await expect(detail.getByTestId('wiki-credit')).toBeInViewport();
+      await student.getByTestId('detail-expand').click();
+      await expect(student.locator('.pl-ann-scroll')).toHaveCount(1);
       // Latin names are searchable
       await student.getByLabel('Search annotations').fill('ventriculus');
       await expect(student.locator('.ann-item', { hasText: 'Left ventricle' }).first()).toBeVisible();
