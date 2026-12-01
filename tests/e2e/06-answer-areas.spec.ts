@@ -54,7 +54,7 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
 
   const { cx, cy } = await drawCircle(page, 50);
   await expect(page.getByTestId('draw-banner')).toBeHidden();
-  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (1 outline');
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (');
   await page.getByTestId('annotation-label').fill('Drawn area test');
   await waitSaved(page);
 
@@ -105,18 +105,52 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
   expect(result.back).toBe(false);
   expect(result.segments).toBeGreaterThan(20);
 
-  // Add a second outline, then remove the area.
-  await page.getByTestId('region-add').click();
-  await expect(page.getByTestId('draw-banner')).toBeVisible();
-  await page.getByTestId('draw-move-view').click();
-  await expect(page.getByTestId('region-draw-layer')).toBeHidden();
-  await page.getByTestId('draw-move-view').click();
-  await drawCircle(page, 30);
-  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (2 outlines');
+  // Remove the area, then bring it back with Undo.
   await page.getByTestId('region-clear').click();
   await expect(page.getByTestId('answer-area-status')).toContainText('Not drawn yet');
   await page.getByTestId('undo').click();
-  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (2 outlines');
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (');
+  expect((await annotations(page)).find((x) => x.id === a.id)!.region!.outlines[0]).toHaveProperty('view');
+
+  // Student preview: for this question the model is fixed in the drawing view and a click inside the area is correct.
+  await waitSaved(page);
+  await page.getByTestId('student-preview').click();
+  await page.getByRole('tab', { name: /Quiz/ }).click();
+  await page.getByTestId('quiz-start').click();
+  let seen = false;
+  for (let i = 0; i < 30 && !(await page.getByTestId('quiz-results').isVisible()); i++) {
+    const q = (await page.getByTestId('quiz-question').innerText()).replace(/^Click on the /, '');
+    if (q === 'Drawn area test') {
+      seen = true;
+      await expect(page.getByRole('button', { name: 'Reset view' })).toHaveCount(0); // no rotate / zoom / reset buttons
+      await expect(page.getByRole('button', { name: 'Rotate left' })).toHaveCount(0);
+      await expect(page.getByTestId('quiz')).toContainText('fixed view');
+      await page.waitForTimeout(900); // the camera glides to the drawing view
+      const st = await page.evaluate(() => {
+        const v = (window as unknown as { __ANATOMY_DEBUG__: { primary: () => { isCameraLocked: () => boolean; getCameraView: () => { position: number[] }; rotateBy: (a: number, p: number) => void } } }).__ANATOMY_DEBUG__.primary();
+        const before = v.getCameraView().position;
+        v.rotateBy(40, 0);
+        return { locked: v.isCameraLocked(), before, after: v.getCameraView().position };
+      });
+      expect(st.locked).toBe(true);
+      expect(st.after).toEqual(st.before);
+      // Dragging does not rotate either.
+      const vp = (await page.locator('.pl-stage canvas').boundingBox())!;
+      await page.mouse.move(vp.x + 40, vp.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(vp.x + 240, vp.y + 140, { steps: 6 });
+      await page.mouse.up();
+      const after = await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: { primary: () => { getCameraView: () => { position: number[] } } } }).__ANATOMY_DEBUG__.primary().getCameraView().position);
+      expect(after).toEqual(st.before);
+      await page.mouse.click(vp.x + vp.width / 2 + 10, vp.y + vp.height / 2 + 5);
+      await expect(page.getByTestId('quiz-feedback')).toContainText('Correct!');
+    } else {
+      await page.getByRole('button', { name: 'Skip' }).click();
+    }
+    await page.getByTestId('quiz-next').click();
+  }
+  expect(seen).toBe(true);
+  await page.getByRole("button", { name: "Exit preview" }).click();
 
   // Skipping the step leaves the annotation without an area.
   await page.getByTestId('add-at-centre').click();

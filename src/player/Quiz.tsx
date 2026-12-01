@@ -169,7 +169,7 @@ export function QuizPanel({ quiz, annotations, onCentrePick, onShowOnModel }: Pa
               {q.category && <span className="chip chip--accent">{q.category}</span>}
             </div>
           </div>
-          <p className="hint">Rotate and zoom the model if you need to, then click the structure. You have one try for each question.</p>
+          <p className="hint">{q.region?.outlines.length ? 'The model is shown from a fixed view for this question. Click the structure.' : 'Rotate and zoom the model if you need to, then click the structure.'} You have one try for each question.</p>
           {state.nudge && <p className="callout callout--warn" role="status">{state.nudge}</p>}
           <div className="pl-quiz__actions">
             <button type="button" className="btn" onClick={onCentrePick} title="Choose whatever is in the middle of the view – useful with a keyboard">

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { BookOpen, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, RefreshCw, Trash2 } from 'lucide-react';
 import { CONFIDENT, categoryForKind, labelFor, type AnatomyEntry, type Suggestion } from '../../shared/anatomy/names';
-import { LIMITS, MAX_REGION_OUTLINES, type AnatomyStructureRef, type Annotation } from '../../shared/types';
+import { LIMITS, type AnatomyStructureRef, type Annotation } from '../../shared/types';
 import { sanitiseUrl } from '../../shared/richtext';
 import { AssetResolverContext } from '../../ui/Assets';
 import { RichText } from '../../ui/RichText';
@@ -209,7 +209,7 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
         <h4>Quiz answer area</h4>
         {a.region?.outlines.length ? (
           <p className="hint" data-testid="answer-area-status">
-            Drawn ({a.region.outlines.length} outline{a.region.outlines.length === 1 ? '' : 's'}, shown in blue on the model). In the quiz, a click inside it counts as correct, adjusted by the allowance in the export settings.
+            Drawn (shown in blue on the model). In the quiz, students see the model fixed in the view you drew it from, and a click inside the area counts as correct, adjusted by the allowance in the export settings.
           </p>
         ) : (
           <p className="hint" data-testid="answer-area-status">
@@ -220,7 +220,6 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
           <button type="button" className="btn btn--sm" aria-pressed={drawing} onClick={() => onDrawRegion(false)} data-testid="region-draw"><Lasso /> {drawing ? 'Drawing… (Esc to cancel)' : a.region?.outlines.length ? 'Redraw' : 'Draw around the structure'}</button>
           {!!a.region?.outlines.length && (
             <>
-              <button type="button" className="btn btn--sm" disabled={a.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => onDrawRegion(true)} title="Add another outline, e.g. from the other side of the model, for a structure that wraps around" data-testid="region-add"><Plus /> Add from another side</button>
               <button type="button" className="btn btn--sm btn--ghost" onClick={() => onChange({ region: null }, `${a.id}:region`)} data-testid="region-clear"><Eraser /> Remove</button>
             </>
           )}

@@ -140,6 +140,8 @@ export interface RegionOutline {
   points: [number, number][];
   /** Mesh keys that were hidden while the outline was drawn: they neither count nor block the view. */
   hidden: string[];
+  /** The camera when the outline was drawn; the quiz shows the structure from exactly this view (absent in outlines from before this was stored). */
+  view?: CameraView;
 }
 
 /** The quiz answer area of an annotation: the union of one or more drawn outlines. */

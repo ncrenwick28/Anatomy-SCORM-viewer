@@ -345,7 +345,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
           {mode === 'draw' && draw && (
             <div className="ws-banner" role="status" data-testid="draw-banner">
               <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
-              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : 'Press and drag one loop around the structure. Inside it becomes the quiz answer area. You can zoom with the wheel.'}</span>
+              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : 'Students will see the model fixed in this exact view during the quiz. Press and drag one loop around the structure: inside it becomes the answer area. You can zoom with the wheel.'}</span>
               <span className="btn-row">
                 <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>
                 <button type="button" className="btn btn--sm" onClick={() => { const wasNew = draw.isNew; endDraw(); if (wasNew) labelRef.current?.focus(); }} data-testid="draw-skip">{draw.isNew ? 'Skip for now' : 'Cancel'}</button>
