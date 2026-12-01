@@ -117,6 +117,8 @@ export interface WikiReference {
   extract: string;
   /** True when the summary text was put into the annotation's description (so the text credit is shown). */
   textUsed: boolean;
+  /** Info box fields ("Origin", "Nerve", "Innervates"…), shown under the description. Absent on older projects. */
+  facts?: { label: string; value: string }[];
   image: WikiImage | null;
   fetchedAt: string;
 }

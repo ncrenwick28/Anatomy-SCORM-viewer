@@ -36,6 +36,25 @@ export function WikiFigure({ annotation: a }: { annotation: Annotation }) {
   );
 }
 
+/** Info box fields from the Wikipedia article ("Origin", "Insertion", "Nerve"… or "From", "Innervates"…). */
+export function WikiFacts({ annotation: a }: { annotation: Annotation }) {
+  const facts = a.wiki?.facts;
+  if (!facts?.length) return null;
+  return (
+    <section className="wiki-facts" aria-label="Details" data-testid="wiki-facts">
+      <h4 className="wiki-facts__title">Details</h4>
+      <dl>
+        {facts.map((f) => (
+          <div key={f.label} className="wiki-facts__row">
+            <dt>{f.label}</dt>
+            <dd>{f.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 /** CC BY-SA credit and "read more" link for Wikipedia text. Shown on every annotation that uses it. */
 export function WikiCredit({ annotation: a }: { annotation: Annotation }) {
   const w = a.wiki;
@@ -43,9 +62,9 @@ export function WikiCredit({ annotation: a }: { annotation: Annotation }) {
   if (!w || !url) return null;
   return (
     <p className="wiki-credit wiki-credit--text" data-testid="wiki-credit">
-      {w.textUsed ? (
+      {w.textUsed || w.facts?.length ? (
         <>
-          Text adapted from the Wikipedia article “<a href={url} target="_blank" rel="noopener noreferrer">{w.title}</a>”, available under{' '}
+          {w.textUsed ? 'Text' : 'Details'} adapted from the Wikipedia article “<a href={url} target="_blank" rel="noopener noreferrer">{w.title}</a>”, available under{' '}
           <a href={WIKIPEDIA_TEXT_LICENCE.url} target="_blank" rel="noopener noreferrer license">{WIKIPEDIA_TEXT_LICENCE.name}</a>.{' '}
         </>
       ) : null}

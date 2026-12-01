@@ -67,6 +67,14 @@ export function repairAnnotation(a: Obj, index: number, modelTitle: string, repo
     } else {
       clamp(w, 'extract', LIMITS.maxAnnotationDescription);
       clamp(w, 'title', 300);
+      if (w.facts !== undefined) {
+        w.facts = Array.isArray(w.facts)
+          ? w.facts
+              .filter((f): f is Obj => isObj(f) && typeof f.label === 'string' && typeof f.value === 'string')
+              .slice(0, 20)
+              .map((f) => ({ label: String(f.label).slice(0, 60), value: String(f.value).slice(0, 400) }))
+          : undefined;
+      }
       if (w.image !== null && (!isObj(w.image) || typeof w.image.assetId !== 'string')) w.image = null;
       if (isObj(w.image)) clamp(w.image, 'artist', 500);
     }

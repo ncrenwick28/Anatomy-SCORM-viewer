@@ -96,6 +96,7 @@ export const annotationSchema = z.object({
       revision: z.string().max(40),
       extract: z.string().max(LIMITS.maxAnnotationDescription),
       textUsed: z.boolean(),
+      facts: z.array(z.object({ label: z.string().max(60), value: z.string().max(400) })).max(20).optional(),
       image: z
         .object({
           assetId: z.string().min(1).max(80),

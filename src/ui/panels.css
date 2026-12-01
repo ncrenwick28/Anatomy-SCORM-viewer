@@ -65,3 +65,10 @@
 .wiki-credit--text { margin-top: 10px; }
 .wiki-credit .wiki-more { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--accent-ink); text-decoration: none; }
 .wiki-credit .wiki-more:hover { text-decoration: underline; }
+.wiki-facts { margin: 12px 0 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.wiki-facts__title { margin: 0; padding: 6px 10px; font-size: 0.85rem; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.wiki-facts dl { margin: 0; }
+.wiki-facts__row { display: grid; grid-template-columns: minmax(80px, 32%) 1fr; gap: 10px; padding: 6px 10px; font-size: 0.9rem; }
+.wiki-facts__row + .wiki-facts__row { border-top: 1px solid var(--border); }
+.wiki-facts dt { font-weight: 650; color: var(--text-muted); }
+.wiki-facts dd { margin: 0; overflow-wrap: anywhere; }

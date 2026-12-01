@@ -12,6 +12,13 @@ import { buildViaUi, card, gotoApp, loadDemo, openModel, waitSaved } from './hel
 
 const HEART = 'Heart (schematic demonstration)';
 const EXTRACT = 'The left ventricle is one of four chambers of the heart. It pumps oxygenated blood to the body.';
+const INFOBOX =
+  '<div class="mw-parser-output"><table class="infobox"><tbody><tr><th colspan="2" class="infobox-above">Ventricle</th></tr>' +
+  '<tr><th colspan="2" class="infobox-header">Details</th></tr>' +
+  '<tr><th scope="row" class="infobox-label"><a href="/wiki/Artery">Artery</a></th><td class="infobox-data">Coronary arteries<sup class="reference">[1]</sup></td></tr>' +
+  '<tr><th scope="row" class="infobox-label">Nerve</th><td class="infobox-data">Cardiac plexus</td></tr>' +
+  '<tr><th colspan="2" class="infobox-header">Identifiers</th></tr>' +
+  '<tr><th scope="row" class="infobox-label">Latin</th><td class="infobox-data"><i>ventriculus cordis</i></td></tr></tbody></table><p>Lead</p></div>';
 const IMAGE = makePng(32, 24, [190, 40, 40]);
 
 let wikiCalls: string[] = [];
@@ -36,6 +43,14 @@ async function mockWikipedia(page: Page) {
           content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Ventricle_(heart)' } },
           originalimage: { source: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Heart_diagram.png', width: 32, height: 24 },
         }),
+      });
+    }
+    if (url.includes('action=parse')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ parse: { title: 'Ventricle (heart)', text: INFOBOX } }),
       });
     }
     if (url.includes('/w/api.php')) {
@@ -103,6 +118,12 @@ test.describe.serial('anatomy database autocomplete and Wikipedia descriptions',
     await expect(preview.getByTestId('wiki-credit')).toContainText('Ventricle (heart)');
     await expect(preview.getByTestId('wiki-credit')).toContainText('CC BY-SA 4.0');
     await expect(preview.getByTestId('structure-names')).toContainText('Ventriculus cordis sinister');
+    // Info box details below the description (identifiers and reference marks left out)
+    await expect(preview.getByTestId('wiki-facts')).toContainText('Artery');
+    await expect(preview.getByTestId('wiki-facts')).toContainText('Coronary arteries');
+    await expect(preview.getByTestId('wiki-facts')).toContainText('Cardiac plexus');
+    await expect(preview.getByTestId('wiki-facts')).not.toContainText('[1]');
+    await expect(preview.getByTestId('wiki-facts')).not.toContainText('Latin');
 
     await waitSaved(page);
     const anns = await storedAnnotations(page);
@@ -113,6 +134,10 @@ test.describe.serial('anatomy database autocomplete and Wikipedia descriptions',
     expect(a.wiki?.textUsed).toBe(true);
     expect(a.wiki?.image?.artist).toBe('Example Artist');
     expect(a.description).toBe(EXTRACT);
+    expect((a.wiki as unknown as { facts: { label: string; value: string }[] }).facts).toEqual([
+      { label: 'Artery', value: 'Coronary arteries' },
+      { label: 'Nerve', value: 'Cardiac plexus' },
+    ]);
   });
 
   test('10. a second pick of the same structure uses the cache; a Wikipedia outage never blocks saving', async () => {
@@ -173,6 +198,7 @@ test.describe.serial('anatomy database autocomplete and Wikipedia descriptions',
       const detail = student.getByTestId('annotation-detail');
       await expect(detail.getByTestId('structure-names')).toContainText('Ventriculus cordis sinister');
       await expect(detail).toContainText('pumps oxygenated blood');
+      await expect(detail.getByTestId('wiki-facts')).toContainText('Cardiac plexus');
       await expect.poll(() => detail.locator('.wiki-figure img').evaluate((i: HTMLImageElement) => (i.complete ? i.naturalWidth : 0))).toBe(32);
       await expect(detail.getByTestId('wiki-credit')).toContainText('CC BY-SA 4.0');
       await expect(detail.getByRole('link', { name: /Read more on Wikipedia/ })).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Ventricle_(heart)');

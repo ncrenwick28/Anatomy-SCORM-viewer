@@ -4,7 +4,7 @@ import type { Annotation } from '../shared/types';
 import { sanitiseUrl, toPlainText } from '../shared/richtext';
 import type { MarkerState } from '../viewer/types';
 import { RichText } from './RichText';
-import { StructureNames, WikiCredit, WikiFigure } from './StructureInfo';
+import { StructureNames, WikiCredit, WikiFacts, WikiFigure } from './StructureInfo';
 
 export interface AnnotationListProps {
   annotations: Annotation[];
@@ -178,6 +178,7 @@ export function AnnotationDetail({ annotation: a, index, total, concealed, onRev
           <>
             <WikiFigure annotation={a} />
             {a.description.trim() ? <RichText text={a.description} /> : <p className="hint">No description has been added for this annotation.</p>}
+            <WikiFacts annotation={a} />
             <WikiCredit annotation={a} />
             {link && a.link && (
               <p className="ann-link">
