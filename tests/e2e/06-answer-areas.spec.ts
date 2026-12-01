@@ -138,12 +138,15 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
   await waitSaved(page);
   const two = (await annotations(page)).find((x) => x.id === a.id)!;
   expect(two.region!.outlines.length).toBe(2);
-  const both = await page.evaluate(({ r, cx, cy, s }) => {
+  const both = await page.evaluate(({ r, s }) => {
     const v = (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary();
-    const one = v.pickAt(cx + 5, cy + 5)!;
+    // The view is the first area's (drawn around the centre), but the header above the viewport can change height
+    // while editing, so take the centre of the canvas as it is now rather than the earlier coordinates.
+    const c = v.canvas.getBoundingClientRect();
+    const one = v.pickAt(c.left + c.width / 2 + 5, c.top + c.height / 2 + 5)!;
     const other = v.pickAt(s.x + 3, s.y + 3)!;
     return { first: v.regionContainsPoint(r, one, 0), second: v.regionContainsPoint(r, other, 0), secondOnly: v.regionContainsPoint({ outlines: [r!.outlines[1]] }, other, 0) };
-  }, { r: two.region, cx, cy, s: second! });
+  }, { r: two.region, s: second! });
   expect(both).toEqual({ first: true, second: true, secondOnly: true });
   expect(JSON.stringify((two.region!.outlines[1] as unknown as { view: unknown }).view)).toBe(JSON.stringify((two.region!.outlines[0] as unknown as { view: unknown }).view));
 
