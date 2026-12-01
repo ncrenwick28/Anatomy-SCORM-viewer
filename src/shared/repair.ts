@@ -1,5 +1,6 @@
 import { sanitiseUrl } from './richtext';
-import { LIMITS } from './types';
+import { answerRegionSchema } from './schema';
+import { LIMITS, MAX_QUIZ_ALLOWANCE, MIN_QUIZ_ALLOWANCE } from './types';
 
 /**
  * Repairs recoverable problems in project data (backups and records written by the editor) instead of
@@ -54,6 +55,11 @@ export function repairAnnotation(a: Obj, index: number, modelTitle: string, repo
   if (isObj(a.anchor)) clamp(a.anchor, 'meshName', 300);
   // Linked structure and Wikipedia data are optional extras: anything unusable is dropped, never the annotation.
   if (a.structure !== undefined && a.structure !== null && (!isObj(a.structure) || typeof a.structure.id !== 'string' || !a.structure.id)) a.structure = null;
+  // A quiz answer area that cannot be used is dropped (the quiz then falls back to the marker), never the annotation.
+  if (a.region !== undefined && a.region !== null && !answerRegionSchema.safeParse(a.region).success) {
+    a.region = null;
+    report.warnings.push(`${where}: its quiz answer area could not be read and was removed; the quiz uses the marker position instead.`);
+  }
   if (a.wiki !== undefined && a.wiki !== null) {
     const w = isObj(a.wiki) ? a.wiki : null;
     if (!w || typeof w.url !== 'string' || !sanitiseUrl(w.url)) {
@@ -108,6 +114,8 @@ export function repairBackupJson(json: unknown): RepairReport {
     clamp(c, 'title', LIMITS.maxTitle);
     clamp(c, 'description', LIMITS.maxDescription);
     clamp(c, 'intro', LIMITS.maxDescription);
+    if (c.quizAllowance !== undefined && (typeof c.quizAllowance !== 'number' || !Number.isFinite(c.quizAllowance))) delete c.quizAllowance;
+    else if (typeof c.quizAllowance === 'number') c.quizAllowance = Math.round(Math.min(MAX_QUIZ_ALLOWANCE, Math.max(MIN_QUIZ_ALLOWANCE, c.quizAllowance)));
     if (typeof c.accent === 'string' && !/^#[0-9a-fA-F]{6}$/.test(c.accent)) {
       c.accent = '#0b6e8a';
       report.warnings.push('The package accent colour was invalid and was reset to the default.');

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type MutableRefObject } from 'react';
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Maximize2, Minimize2, Move, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import type { Annotation, BackgroundSetting, LightingSettings, ViewSettings } from '../shared/types';
+import type { Annotation, AnswerRegion, BackgroundSetting, LightingSettings, ViewSettings } from '../shared/types';
 import { ViewerCore } from '../viewer/ViewerCore';
 import { ModelLoadError } from '../viewer/loader';
 import type { LoadProgress, LoadedModelInfo, MarkerState, ModelSource, PickResult } from '../viewer/types';
@@ -19,6 +19,10 @@ export interface ViewportProps {
   applySavedView?: boolean;
   labelFor?: (a: Annotation, index: number) => string;
   pickMode?: boolean;
+  /** Quiz answer area drawn as an outline on the model. */
+  region?: AnswerRegion | null;
+  /** When set, dragging over the model draws a freehand loop (instead of moving the camera); called with the loop in client coordinates. */
+  onDrawLoop?: ((points: { x: number; y: number }[]) => void) | null;
   dracoPath?: string;
   viewerRef?: MutableRefObject<ViewerCore | null>;
   onLoaded?: (info: LoadedModelInfo, viewer: ViewerCore) => void;
@@ -109,6 +113,7 @@ export function Viewport(props: ViewportProps) {
         viewer.setMarkersVisible(p.showMarkers);
         viewer.setShowHiddenMarkers(p.showHiddenMarkers);
         viewer.setPickMode(!!p.pickMode);
+        viewer.setRegionOverlay(p.region ?? null);
         if (p.applySavedView !== false) viewer.resetView(false);
         setLoad({ status: 'ready' });
         p.onLoaded?.(info, viewer);
@@ -127,6 +132,7 @@ export function Viewport(props: ViewportProps) {
   useEffect(() => void viewerRef.current?.setMarkersVisible(props.showMarkers), [props.showMarkers]);
   useEffect(() => void viewerRef.current?.setShowHiddenMarkers(props.showHiddenMarkers), [props.showHiddenMarkers]);
   useEffect(() => void viewerRef.current?.setPickMode(!!props.pickMode), [props.pickMode]);
+  useEffect(() => void viewerRef.current?.setRegionOverlay(props.region ?? null), [props.region]);
   useEffect(() => void viewerRef.current?.setBackground(props.view.background as BackgroundSetting), [props.view.background]);
   useEffect(() => void viewerRef.current?.setLighting(props.view.lighting as LightingSettings), [props.view.lighting]);
   useEffect(() => void viewerRef.current?.setDefaultView(props.view.camera), [props.view.camera]);
@@ -140,6 +146,7 @@ export function Viewport(props: ViewportProps) {
   return (
     <div className={`vp ${props.className ?? ''}`} role="region" aria-label={props.ariaLabel ?? '3D model'}>
       <div ref={hostRef} className="vp__host" />
+      {ready && props.onDrawLoop && <DrawLayer onLoop={props.onDrawLoop} />}
       {/* Overlay toolbar comes first in the DOM so keyboard order matches the visual order (top toolbar, then view controls). */}
       {props.overlay}
       {load.status === 'loading' && (
@@ -192,6 +199,60 @@ export function Viewport(props: ViewportProps) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Transparent layer over the model that turns a drag into a freehand loop. It takes the pointer, so the camera
+ * cannot be moved while it is shown; the wheel still reaches the model so the author can zoom.
+ */
+function DrawLayer({ onLoop }: { onLoop: (points: { x: number; y: number }[]) => void }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [pts, setPts] = useState<{ x: number; y: number }[]>([]);
+  const drawing = useRef<{ id: number; pts: { x: number; y: number }[] } | null>(null);
+  const toLocal = (p: { x: number; y: number }) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    return `${p.x - r.left},${p.y - r.top}`;
+  };
+  const finish = () => {
+    const d = drawing.current;
+    drawing.current = null;
+    setPts([]);
+    if (d && d.pts.length >= 3) onLoop(d.pts);
+  };
+  return (
+    <svg
+      ref={svgRef}
+      className="vp__draw"
+      data-testid="region-draw-layer"
+      aria-hidden="true"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        drawing.current = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY }] };
+        setPts(drawing.current.pts.slice());
+      }}
+      onPointerMove={(e) => {
+        const d = drawing.current;
+        if (!d || d.id !== e.pointerId) return;
+        const events = typeof e.nativeEvent.getCoalescedEvents === 'function' ? e.nativeEvent.getCoalescedEvents() : [];
+        for (const c of events.length ? events : [e.nativeEvent]) d.pts.push({ x: c.clientX, y: c.clientY });
+        setPts(d.pts.slice());
+      }}
+      onPointerUp={finish}
+      onPointerCancel={() => {
+        drawing.current = null;
+        setPts([]);
+      }}
+      onWheel={(e) => {
+        // Let the author zoom while drawing: hand the wheel to the canvas underneath.
+        const canvas = svgRef.current?.parentElement?.querySelector('canvas');
+        canvas?.dispatchEvent(new WheelEvent('wheel', e.nativeEvent));
+      }}
+    >
+      {pts.length > 1 && <polygon points={pts.map(toLocal).join(' ')} />}
+    </svg>
   );
 }
 

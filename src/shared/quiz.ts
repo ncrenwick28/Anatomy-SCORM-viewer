@@ -3,6 +3,7 @@
  * click on the model was the right structure, and summarising the result. No DOM, no Three.js, so it is
  * unit-tested directly.
  */
+import { hasRegion } from './region';
 import type { Annotation, Vec3 } from './types';
 
 export type Outcome = 'correct' | 'wrong' | 'skipped';
@@ -31,12 +32,31 @@ const dist2 = (a: Vec3, b: Vec3) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a
 
 /**
  * Decides whether a click on the model identified the target annotation.
- * The click is matched to the annotations anchored on the same mesh; when several share one mesh, the one
- * nearest to the click point wins (positions are in that mesh's local space, so they are comparable).
+ *
+ * When the target has a drawn answer area and `inRegion` is given, the click is right exactly when it falls
+ * in that area (grown or shrunk by the quiz allowance, which `inRegion` applies).
+ *
+ * Otherwise (older annotations without an area) the click is matched to the annotations anchored on the same
+ * mesh; when several share one mesh, the one nearest to the click point wins (positions are in that mesh's
+ * local space, so they are comparable).
  */
-export function judgePick(targetId: string, pool: Annotation[], hit: PickLike): Judgement {
+export function judgePick(targetId: string, pool: Annotation[], hit: PickLike, inRegion?: (a: Annotation) => boolean): Judgement {
+  const target = pool.find((a) => a.id === targetId);
+  const regionHits = inRegion ? pool.filter((a) => hasRegion(a) && inRegion(a)) : [];
+  const nearest = nearestOnMesh(pool, hit);
+  if (target && inRegion && hasRegion(target)) {
+    if (regionHits.includes(target)) return { correct: true, clickedId: target.id };
+    const other = regionHits[0]?.id ?? (nearest && nearest !== target.id ? nearest : null);
+    return { correct: false, clickedId: other };
+  }
+  if (nearest === targetId) return { correct: true, clickedId: targetId };
+  return { correct: false, clickedId: regionHits.find((a) => a.id !== targetId)?.id ?? nearest };
+}
+
+/** The annotation on the clicked mesh nearest to the click point, or null when none is on that mesh. */
+function nearestOnMesh(pool: Annotation[], hit: PickLike): string | null {
   const onMesh = pool.filter((a) => a.anchor.meshKey === hit.meshKey);
-  if (onMesh.length === 0) return { correct: false, clickedId: null };
+  if (onMesh.length === 0) return null;
   let best = onMesh[0];
   let bestD = dist2(best.anchor.position, hit.position);
   for (const a of onMesh.slice(1)) {
@@ -46,7 +66,7 @@ export function judgePick(targetId: string, pool: Annotation[], hit: PickLike): 
       bestD = d;
     }
   }
-  return { correct: best.id === targetId, clickedId: best.id };
+  return best.id;
 }
 
 /** Fisher–Yates shuffle; `rng` is injectable for tests. */

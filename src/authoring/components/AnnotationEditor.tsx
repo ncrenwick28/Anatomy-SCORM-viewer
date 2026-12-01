@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { BookOpen, Crosshair, ImageOff, Link2, Link2Off, Loader2, Move, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { CONFIDENT, categoryForKind, labelFor, type AnatomyEntry, type Suggestion } from '../../shared/anatomy/names';
-import { LIMITS, type AnatomyStructureRef, type Annotation } from '../../shared/types';
+import { LIMITS, MAX_REGION_OUTLINES, type AnatomyStructureRef, type Annotation } from '../../shared/types';
 import { sanitiseUrl } from '../../shared/richtext';
 import { AssetResolverContext } from '../../ui/Assets';
 import { RichText } from '../../ui/RichText';
@@ -29,11 +29,15 @@ interface Props {
   onToggleMove: () => void;
   onMoveToCentre: () => void;
   onFocusOnModel: () => void;
+  /** True while the author is drawing this annotation's quiz answer area. */
+  drawing: boolean;
+  /** Start drawing the answer area; `add` keeps the existing outlines and adds one. */
+  onDrawRegion: (add: boolean) => void;
   labelRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 /** Edit form plus a live preview of what students will read. */
-export function AnnotationEditor({ modelId, annotation: a, index, categories, state, moving, onChange, onDelete, onToggleMove, onMoveToCentre, onFocusOnModel, labelRef }: Props) {
+export function AnnotationEditor({ modelId, annotation: a, index, categories, state, moving, onChange, onDelete, onToggleMove, onMoveToCentre, onFocusOnModel, drawing, onDrawRegion, labelRef }: Props) {
   const uid = useId();
   const [linkUrl, setLinkUrl] = useState(a.link?.url ?? '');
   const [linkTitle, setLinkTitle] = useState(a.link?.title ?? '');
@@ -198,6 +202,28 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
         <div className="btn-row">
           <button type="button" className="btn btn--sm" aria-pressed={moving} onClick={onToggleMove} data-testid="annotation-move"><Move /> {moving ? 'Click the model… (Esc to cancel)' : 'Reposition on the model'}</button>
           <button type="button" className="btn btn--sm" onClick={onMoveToCentre} title="Keyboard-friendly alternative to clicking: moves the marker to the point at the centre of the viewport"><Crosshair /> Move to centre of view</button>
+        </div>
+      </div>
+
+      <div className="ann-edit__position" data-testid="answer-area">
+        <h4>Quiz answer area</h4>
+        {a.region?.outlines.length ? (
+          <p className="hint" data-testid="answer-area-status">
+            Drawn ({a.region.outlines.length} outline{a.region.outlines.length === 1 ? '' : 's'}, shown in blue on the model). In the quiz, a click inside it counts as correct, adjusted by the allowance in the export settings.
+          </p>
+        ) : (
+          <p className="hint" data-testid="answer-area-status">
+            Not drawn yet. Draw around the edge of the structure so the quiz knows exactly where a correct click is. Until then, a click counts when this is the nearest marker on the part that was clicked.
+          </p>
+        )}
+        <div className="btn-row">
+          <button type="button" className="btn btn--sm" aria-pressed={drawing} onClick={() => onDrawRegion(false)} data-testid="region-draw"><Lasso /> {drawing ? 'Drawing… (Esc to cancel)' : a.region?.outlines.length ? 'Redraw' : 'Draw around the structure'}</button>
+          {!!a.region?.outlines.length && (
+            <>
+              <button type="button" className="btn btn--sm" disabled={a.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => onDrawRegion(true)} title="Add another outline, e.g. from the other side of the model, for a structure that wraps around" data-testid="region-add"><Plus /> Add from another side</button>
+              <button type="button" className="btn btn--sm btn--ghost" onClick={() => onChange({ region: null }, `${a.id}:region`)} data-testid="region-clear"><Eraser /> Remove</button>
+            </>
+          )}
         </div>
       </div>
 

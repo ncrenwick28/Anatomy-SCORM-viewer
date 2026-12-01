@@ -38,6 +38,8 @@ export interface PackageContent {
   completion: CompletionRule;
   /** Minutes of active use also required for completion (0 or absent = none). */
   minActiveMinutes?: number;
+  /** Quiz answer-area allowance in percent (see ExportConfig.quizAllowance). Absent in older packages. */
+  quizAllowance?: number;
   regions: Category[];
   systems: Category[];
   models: PackageModel[];

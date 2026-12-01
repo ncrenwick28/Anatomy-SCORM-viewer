@@ -1,6 +1,6 @@
 import { shortHash } from '../shared/ids';
 import type { PackageContent } from '../shared/content';
-import type { Category, ExportConfig, ModelRecord } from '../shared/types';
+import { DEFAULT_QUIZ_ALLOWANCE, type Category, type ExportConfig, type ModelRecord } from '../shared/types';
 import { APP_NAME, APP_VERSION } from '../shared/version';
 
 /**
@@ -21,6 +21,7 @@ export function buildPreviewContent(config: ExportConfig, regions: Category[], s
     features: config.features,
     completion: config.completion,
     minActiveMinutes: config.minActiveMinutes,
+    quizAllowance: config.quizAllowance ?? DEFAULT_QUIZ_ALLOWANCE,
     regions: regions.filter((r) => models.some((m) => m.regionIds.includes(r.id))),
     systems: systems.filter((s) => models.some((m) => m.systemIds.includes(s.id))),
     models: models.map((m) => {

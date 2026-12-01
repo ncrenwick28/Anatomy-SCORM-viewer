@@ -121,6 +121,32 @@ export interface WikiReference {
   fetchedAt: string;
 }
 
+/**
+ * An outline the author drew around a structure, as seen from one camera position. It defines the quiz's
+ * answer area: a click counts when its point lies inside the outline as seen from that same position and
+ * was visible from there (so the far side of the model does not count).
+ *
+ * Everything is in the model's own (scene-root) space, so it is the same in the authoring app and the player.
+ * `points` are perspective-projected coordinates: for a direction d from the eye,
+ * x = (d · right) / (d · forward) and y = (d · up) / (d · forward), where right = forward × up.
+ */
+export interface RegionOutline {
+  eye: Vec3;
+  /** Unit view direction. */
+  forward: Vec3;
+  /** Unit camera up, perpendicular to `forward`. */
+  up: Vec3;
+  /** Closed polygon (the last point joins the first). */
+  points: [number, number][];
+  /** Mesh keys that were hidden while the outline was drawn: they neither count nor block the view. */
+  hidden: string[];
+}
+
+/** The quiz answer area of an annotation: the union of one or more drawn outlines. */
+export interface AnswerRegion {
+  outlines: RegionOutline[];
+}
+
 export interface Annotation {
   id: string;
   label: string;
@@ -134,6 +160,8 @@ export interface Annotation {
   structure?: AnatomyStructureRef | null;
   /** Wikipedia description and image fetched for the linked structure (optional). */
   wiki?: WikiReference | null;
+  /** Quiz answer area drawn around the structure (optional; without one the quiz uses the nearest marker on the clicked part). */
+  region?: AnswerRegion | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -221,6 +249,11 @@ export interface ExportConfig {
   completion: CompletionRule;
   /** Minutes of active use (summed over visits) also required for completion; 0 = no time requirement. */
   minActiveMinutes: number;
+  /**
+   * Quiz: how far the drawn answer areas are grown (positive) or shrunk (negative) around their edge, as a
+   * percentage of each outline's size. Absent in older projects (treated as the default).
+   */
+  quizAllowance?: number;
   /** Ordered list of model ids chosen for export. */
   selectedModelIds: string[];
 }
@@ -266,6 +299,13 @@ export const DEFAULT_FEATURES: PlayerFeatures = {
 export const DEFAULT_ACCENT = '#0b6e8a';
 export const DEFAULT_MIN_ACTIVE_MINUTES = 5;
 export const MAX_MIN_ACTIVE_MINUTES = 240;
+export const DEFAULT_QUIZ_ALLOWANCE = 5;
+export const MIN_QUIZ_ALLOWANCE = -50;
+export const MAX_QUIZ_ALLOWANCE = 100;
+/** Most outlines one annotation's answer area can have. */
+export const MAX_REGION_OUTLINES = 6;
+/** Most points kept in one drawn outline. */
+export const MAX_OUTLINE_POINTS = 240;
 
 export function defaultExportConfig(): ExportConfig {
   return {
@@ -277,6 +317,7 @@ export function defaultExportConfig(): ExportConfig {
     features: { ...DEFAULT_FEATURES },
     completion: 'open-all',
     minActiveMinutes: DEFAULT_MIN_ACTIVE_MINUTES,
+    quizAllowance: DEFAULT_QUIZ_ALLOWANCE,
     selectedModelIds: [],
   };
 }

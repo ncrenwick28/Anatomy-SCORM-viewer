@@ -1,0 +1,138 @@
+import { expect, test, type Page } from '@playwright/test';
+import { gotoApp, loadDemo, openModel, waitSaved } from './helpers';
+
+const KNEE = 'Knee joint (schematic demonstration)';
+
+type Region = { outlines: { points: number[][]; hidden: string[] }[] } | null | undefined;
+type Ann = { id: string; label: string; anchor: { meshKey: string; position: number[] }; region?: Region };
+type Dbg = {
+  studio: () => { models: { title: string; annotations: Ann[] }[]; project: { exportConfig: { quizAllowance?: number } } };
+  primary: () => {
+    canvas: HTMLCanvasElement;
+    pickAt: (x: number, y: number) => { meshKey: string; position: number[] } | null;
+    regionContainsPoint: (r: Region, hit: { meshKey: string; position: number[] }, allowance?: number) => boolean;
+    regionOverlaySegments: () => number;
+    rotateBy: (a: number, p: number) => void;
+  };
+};
+
+const annotations = (page: Page) => page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.studio().models.find((m) => m.title === 'Knee joint (schematic demonstration)')!.annotations);
+
+/** Drags a circular loop of `radius` px around the centre of the viewport. */
+async function drawCircle(page: Page, radius: number) {
+  const box = (await page.locator('.ws-stage canvas').boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx + radius, cy);
+  await page.mouse.down();
+  for (let a = 10; a <= 360; a += 10) await page.mouse.move(cx + radius * Math.cos((a * Math.PI) / 180), cy + radius * Math.sin((a * Math.PI) / 180));
+  await page.mouse.up();
+  return { cx, cy };
+}
+
+test('quiz answer areas: draw around a structure after placing a marker, then judge clicks by the area', async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+  await gotoApp(page);
+  await loadDemo(page);
+  await openModel(page, KNEE);
+  const before = (await annotations(page)).length;
+
+  // Placing a marker goes straight to the drawing step.
+  await page.getByTestId('add-at-centre').click();
+  await expect(page.getByTestId('draw-banner')).toContainText('Draw around the edge');
+  await expect(page.getByTestId('region-draw-layer')).toBeVisible();
+
+  // A stroke that encloses nothing is refused and drawing continues.
+  const box = (await page.locator('.ws-stage canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.toast').filter({ hasText: 'too small' })).toBeVisible();
+  await expect(page.getByTestId('draw-banner')).toBeVisible();
+
+  const { cx, cy } = await drawCircle(page, 50);
+  await expect(page.getByTestId('draw-banner')).toBeHidden();
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (1 outline');
+  await page.getByTestId('annotation-label').fill('Drawn area test');
+  await waitSaved(page);
+
+  const anns = await annotations(page);
+  expect(anns.length).toBe(before + 1);
+  const a = anns[anns.length - 1];
+  expect(a.region?.outlines.length).toBe(1);
+  expect(a.region!.outlines[0].points.length).toBeGreaterThan(10);
+
+  const result = await page.evaluate(
+    ({ a, cx, cy }) => {
+      const v = (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary();
+      const at = (x: number, y: number) => v.pickAt(x, y);
+      const inside = at(cx + 20, cy + 10);
+      // Just outside the 100 px wide loop: outside with no allowance, inside with +20% (20 px).
+      let edge: ReturnType<typeof at> = null;
+      for (const [dx, dy] of [[58, 0], [-58, 0], [0, 58], [0, -58]]) edge ??= at(cx + dx, cy + dy);
+      let far: ReturnType<typeof at> = null;
+      const r = v.canvas.getBoundingClientRect();
+      for (let x = r.left + 20; x < r.right - 20 && !far; x += 15) for (let y = r.top + 20; y < r.bottom - 20 && !far; y += 15) if (Math.hypot(x - cx, y - cy) > 160) far = at(x, y);
+      const out = {
+        anchor: v.regionContainsPoint(a.region, a.anchor, 0),
+        inside: !!inside && v.regionContainsPoint(a.region, inside, 0),
+        edge0: edge ? v.regionContainsPoint(a.region, edge, 0) : null,
+        edge20: edge ? v.regionContainsPoint(a.region, edge, 20) : null,
+        edgeMinus: inside ? v.regionContainsPoint(a.region, at(cx + 45, cy)!, -20) : null,
+        far: far ? v.regionContainsPoint(a.region, far, 0) : null,
+        segments: v.regionOverlaySegments(),
+        back: false,
+      };
+      // Turn the model round: the point now under the centre is on the far side, which must not count.
+      v.rotateBy(180, 0);
+      const back = at(cx, cy);
+      out.back = !!back && v.regionContainsPoint(a.region, back, 0);
+      v.rotateBy(-180, 0);
+      return out;
+    },
+    { a, cx, cy },
+  );
+  expect(result.anchor).toBe(true);
+  expect(result.inside).toBe(true);
+  if (result.edge0 !== null) {
+    expect(result.edge0).toBe(false);
+    expect(result.edge20).toBe(true);
+  }
+  if (result.edgeMinus !== null) expect(result.edgeMinus).toBe(false);
+  if (result.far !== null) expect(result.far).toBe(false);
+  expect(result.back).toBe(false);
+  expect(result.segments).toBeGreaterThan(20);
+
+  // Add a second outline, then remove the area.
+  await page.getByTestId('region-add').click();
+  await expect(page.getByTestId('draw-banner')).toBeVisible();
+  await page.getByTestId('draw-move-view').click();
+  await expect(page.getByTestId('region-draw-layer')).toBeHidden();
+  await page.getByTestId('draw-move-view').click();
+  await drawCircle(page, 30);
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (2 outlines');
+  await page.getByTestId('region-clear').click();
+  await expect(page.getByTestId('answer-area-status')).toContainText('Not drawn yet');
+  await page.getByTestId('undo').click();
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn (2 outlines');
+
+  // Skipping the step leaves the annotation without an area.
+  await page.getByTestId('add-at-centre').click();
+  await page.getByTestId('draw-skip').click();
+  await expect(page.getByTestId('draw-banner')).toBeHidden();
+  await expect(page.getByTestId('answer-area-status')).toContainText('Not drawn yet');
+
+  // The allowance is a quiz setting on the export page.
+  await waitSaved(page);
+  await page.goto('/#/export');
+  const allowance = page.getByTestId('export-quiz-allowance');
+  await expect(allowance).toHaveValue('5');
+  await allowance.fill('-10');
+  await waitSaved(page);
+  expect(await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.studio().project.exportConfig.quizAllowance)).toBe(-10);
+  await allowance.fill('500');
+  await expect(page.getByRole('alert').filter({ hasText: 'whole number from -50 to 100' })).toBeVisible();
+  await page.context().close();
+});
