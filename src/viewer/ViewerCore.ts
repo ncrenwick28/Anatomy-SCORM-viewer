@@ -9,6 +9,7 @@ import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, Cam
 import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING } from '../shared/types';
 import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, frameBox } from './framing';
 import { disposeModel, loadModelSource } from './loader';
+import { RegionFill } from './regionFill';
 import { MarkerLayer, type DisplayMarker } from './MarkerLayer';
 import { anchorFromHit, anchorNormalToWorld, anchorToWorld, findByKey, keyOf, resolveAnchorMesh, type StructureNode } from './meshKeys';
 import type { LoadProgress, LoadedModelInfo, MarkerState, ModelSource, PickResult, ViewerEvents, ViewerOptions } from './types';
@@ -68,6 +69,8 @@ export class ViewerCore {
   /** Every mesh of the model with its key, whether shown or not. */
   private meshKeyOf = new Map<THREE.Mesh, string>();
   private region: AnswerRegion | null = null;
+  private regionStyle: 'outline' | 'fill' = 'outline';
+  private regionFill: RegionFill | null = null;
   private regionGroup: THREE.Group | null = null;
   private regionMaterials: LineMaterial[] = [];
 
@@ -768,13 +771,24 @@ export class ViewerCore {
     return false;
   }
 
-  /** Draws the outline of an answer area on the model's surface (null removes it). */
-  setRegionOverlay(region: AnswerRegion | null | undefined): void {
-    this.region = region?.outlines.length ? region : null;
+  /**
+   * Shows an answer area on the model's surface (null removes it): as the drawn outline (for editing) or as a
+   * filled highlight of the area (for the quiz).
+   */
+  setRegionOverlay(region: AnswerRegion | null | undefined, style: 'outline' | 'fill' = 'outline'): void {
+    const next = region?.outlines.length ? region : null;
+    if (next === this.region && style === this.regionStyle) return;
+    this.region = next;
+    this.regionStyle = style;
     this.buildRegionOverlay();
   }
 
   private disposeRegionOverlay(): void {
+    if (this.regionFill) {
+      this.regionFill.dispose();
+      this.regionFill = null;
+      this.markDirty();
+    }
     if (!this.regionGroup) return;
     this.scene.remove(this.regionGroup);
     this.regionGroup.traverse((o) => (o as LineSegments2).geometry?.dispose());
@@ -789,6 +803,13 @@ export class ViewerCore {
     const root = this.root;
     if (!root || !this.region) return;
     root.updateWorldMatrix(true, true);
+    if (this.regionStyle === 'fill') {
+      const outlines = this.region.outlines.map((outline) => ({ outline, basis: this.outlineBasis(outline), meshes: this.outlineMeshes(outline) }));
+      this.regionFill = new RegionFill(this.renderer, outlines, [...this.meshKeyOf.keys()], { center: this.boundsCenter, radius: this.radius });
+      this.scene.add(this.regionFill.group);
+      this.markDirty();
+      return;
+    }
     const positions: number[] = [];
     const lift = this.radius * 0.004;
     const maxJump = this.radius * 0.06;
@@ -847,6 +868,10 @@ export class ViewerCore {
   }
 
   /** Number of drawn line segments of the answer-area overlay (for tests). */
+  regionFillMeshes(): number {
+    return this.regionFill?.group.children.length ?? 0;
+  }
+
   regionOverlaySegments(): number {
     const line = this.regionGroup?.children[0] as LineSegments2 | undefined;
     return line ? (line.geometry as LineSegmentsGeometry).attributes.instanceStart.count : 0;
@@ -1010,6 +1035,7 @@ export class ViewerCore {
       if (t >= 1) this.flight = null;
       this.markDirty(true);
     }
+    if (this.regionFill?.tick(now, reducedMotion())) this.dirty = true;
     const moved = this.controls.update();
     if (moved || this.dirty) {
       this.updateKeyLight();
@@ -1124,7 +1150,7 @@ export class ViewerCore {
     };
     const view = opts.view ?? this.getEffectiveDefaultView();
     // The answer-area outline is an editing aid, never part of a thumbnail.
-    const overlay = this.regionGroup;
+    const overlay = this.regionGroup ?? this.regionFill?.group ?? null;
     if (overlay) overlay.visible = false;
     try {
       this.renderer.setPixelRatio(1);
