@@ -213,3 +213,35 @@ describe('preflight', () => {
     expect(runPreflight(inp).issues.some((i) => i.code === 'no-required-annotations')).toBe(true);
   });
 });
+
+describe('dissection layers in packages', () => {
+  it('ships each layer in its own folder with its alignment, and counts its files in preflight', async () => {
+    store['a-deep'] = { name: 'a.glb', blob: new Uint8Array([5, 6, 7]), mime: 'model/gltf-binary' };
+    const m = mk('a', 'Shoulder', {
+      surfaceName: 'Skin',
+      layers: [
+        {
+          id: 'layer-1',
+          name: 'Deep muscles',
+          format: 'glb',
+          entryName: 'a.glb',
+          assets: [{ id: 'a-deep', name: 'a.glb', size: 3, mime: 'model/gltf-binary' }],
+          stats: { totalBytes: 3, triangles: 1, vertices: 3, meshCount: 1, materialCount: 1, textureCount: 0, boundsSize: [1, 1, 1], extensionsUsed: [] },
+          transform: { position: [1, 0, 0], rotation: [0, 90, 0], scale: 2 },
+          hiddenMeshKeys: [],
+          meshLabels: {},
+        },
+      ],
+    });
+    const { built, files } = await build([m]);
+    const pm = built.content.models[0];
+    expect(pm.surfaceName).toBe('Skin');
+    expect(pm.layers).toHaveLength(1);
+    // Same file name as the surface model, but no clash: layers have their own folder.
+    expect(pm.layers![0].entry).not.toBe(pm.entry);
+    expect([...files.get(pm.layers![0].entry)!]).toEqual([5, 6, 7]);
+    expect(pm.layers![0].transform).toEqual({ position: [1, 0, 0], rotation: [0, 90, 0], scale: 2 });
+    const pre = runPreflight({ config: { ...defaultExportConfig(), selectedModelIds: ['a'] }, models: [m], regions: DEFAULT_REGIONS, systems: DEFAULT_SYSTEMS, storedAssetIds: new Set(['a-glb', 'a-thumb']) });
+    expect(pre.issues.some((i) => i.code === 'missing-file' && /Deep muscles/.test(i.message))).toBe(true);
+  });
+});
