@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
-import { ArrowLeft, Eye, EyeOff, MapPin, Info, Layers, GraduationCap } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, MapPin, Info, Layers, GraduationCap, Maximize2, Minimize2 } from 'lucide-react';
 import type { PackageContent, PackageModel } from '../shared/content';
 import { AnnotationDetail, AnnotationList } from '../ui/AnnotationPanel';
 import { AssetResolverContext } from '../ui/Assets';
@@ -41,6 +41,12 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
   const [showMarkers, setShowMarkers] = useState(true);
   const [showHidden, setShowHidden] = useState(false);
   const [tab, setTab] = useState('about');
+  /** The reader hid the list so the selected annotation's card can use the whole panel. */
+  const [detailExpanded, setDetailExpanded] = useState(false);
+  // A newly selected annotation starts at the top of its card.
+  useEffect(() => {
+    detailWrapRef.current?.querySelector('.ann-detail')?.scrollTo?.({ top: 0 });
+  }, [selectedId]);
   const annotations = model.annotations;
   const hasAnnotations = annotations.length > 0;
   // The quiz only asks about structures that are visible in the author's default view, so every question can be answered.
@@ -216,8 +222,8 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
             </Tabs.Content>
 
             {hasAnnotations && (
-              <Tabs.Content value="annotations" className="pl-tabpanel pl-tabpanel--ann">
-                {f.annotationList && (
+              <Tabs.Content value="annotations" className={`pl-tabpanel pl-tabpanel--ann ${selected ? 'has-selection' : ''} ${selected && detailExpanded ? 'is-expanded' : ''}`}>
+                {f.annotationList && !(selected && detailExpanded) && (
                   <div className="pl-ann-scroll">
                     <AnnotationList annotations={annotations} selectedId={selectedId} onSelect={(id) => select(id, true)} states={states} viewed={content.completion === 'launch' ? undefined : viewed} idPrefix="pl-ann" />
                   </div>
@@ -235,6 +241,13 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
                       onClose={() => setSelectedId(null)}
                       onFocusOnModel={() => viewerRef.current?.focusAnnotation(selected.id, true)}
                       onShowStructure={() => viewerRef.current?.showAllStructures()}
+                      actions={
+                        f.annotationList ? (
+                          <button type="button" className="btn btn--sm btn--ghost" aria-pressed={detailExpanded} onClick={() => setDetailExpanded((v) => !v)} data-testid="detail-expand">
+                            {detailExpanded ? <><Minimize2 /> Show list</> : <><Maximize2 /> Expand</>}
+                          </button>
+                        ) : undefined
+                      }
                     />
                   ) : (
                     <p className="hint pl-ann-prompt">{f.annotationList ? 'Choose an annotation from the list or select a numbered marker on the model.' : 'Select a numbered marker on the model to read about it.'}</p>
