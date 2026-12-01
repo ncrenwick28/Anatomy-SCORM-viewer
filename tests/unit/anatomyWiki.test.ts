@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { buildScormPackage, type AssetData } from '../../src/export/buildPackage';
 import { buildPreviewContent } from '../../src/export/previewContent';
-import { commonsFileFromUrl, fetchImage, fetchSummary, isFreeLicence, NoArticleError, stripHtml, TemporaryFetchError, withRetries, type FetchLike } from '../../src/shared/anatomy/wikipedia';
+import { commonsFileFromUrl, fetchFacts, fetchImage, parseInfoboxFacts, fetchSummary, isFreeLicence, NoArticleError, stripHtml, TemporaryFetchError, withRetries, type FetchLike } from '../../src/shared/anatomy/wikipedia';
 import { CONTENT_GLOBAL, type PackageContent } from '../../src/shared/content';
 import { repairBackupJson } from '../../src/shared/repair';
 import { backupSchema } from '../../src/shared/schema';
@@ -118,6 +118,53 @@ describe('Wikipedia fetching', () => {
     const nc = structuredClone(IMAGEINFO);
     nc.query.pages[0].imageinfo[0].extmetadata.LicenseShortName.value = 'CC BY-NC 4.0';
     expect(await fetchImage(async () => json(nc), 'Gray525.png')).toBeNull();
+  });
+
+  it('reads the info box details of a nerve and a muscle, leaving out identifiers, images and reference marks', () => {
+    const nerve =
+      '<div class="mw-parser-output"><table class="infobox"><tbody><tr><th colspan="2" class="infobox-above">Axillary nerve</th></tr>' +
+      '<tr><td colspan="2" class="infobox-image"><img src="//thumb.wikimedia.org/x.png"><div class="infobox-caption">Brachial plexus.</div></td></tr>' +
+      '<tr><th colspan="2" class="infobox-header" style="background-color: #efefef;">Details</th></tr>' +
+      '<tr><th scope="row" class="infobox-label" style="padding-right:0.25em">From</th><td class="infobox-data"><a href="/wiki/Posterior_cord" title="Posterior cord">Posterior cord</a> (C5, C6)</td></tr>' +
+      '<tr><th scope="row" class="infobox-label">Innervates</th><td class="infobox-data"><a href="/wiki/Deltoid_muscle">Deltoid</a>, <a href="/wiki/Teres_minor" class="mw-redirect">teres minor</a></td></tr>' +
+      '<tr><th colspan="2" class="infobox-header">Identifiers</th></tr>' +
+      '<tr><th scope="row" class="infobox-label"><a href="/wiki/Latin">Latin</a></th><td class="infobox-data"><i>nervus axillaris</i></td></tr>' +
+      '<tr><th scope="row" class="infobox-label">TA98</th><td class="infobox-data">A14.2.03.059</td></tr>' +
+      '<tr><td colspan="2" class="infobox-below">Anatomical terms of neuroanatomy <small>&#91;<a href="x">edit on Wikidata</a>]</small></td></tr></tbody></table><p>The axillary nerve…</p></div>';
+    expect(parseInfoboxFacts(nerve)).toEqual([
+      { label: 'From', value: 'Posterior cord (C5, C6)' },
+      { label: 'Innervates', value: 'Deltoid, teres minor' },
+    ]);
+    const muscle =
+      '<table class="infobox"><tbody><tr><th colspan="2" class="infobox-header">Details</th></tr>' +
+      '<tr><th scope="row" class="infobox-label"><a href="/wiki/x">Origin</a></th><td class="infobox-data">The anterior border of the <a>clavicle</a>, <a>acromion</a><sup id="cite_ref-1" class="reference"><a href="#cite_note-1">&#91;1&#93;</a></sup></td></tr>' +
+      '<tr><th scope="row" class="infobox-label">Insertion</th><td class="infobox-data">Deltoid tuberosity of humerus</td></tr>' +
+      '<tr><th scope="row" class="infobox-label">Artery</th><td class="infobox-data">Thoracoacromial artery,<br>posterior humeral circumflex artery</td></tr>' +
+      '<tr><th scope="row" class="infobox-label">Nerve</th><td class="infobox-data">Axillary nerve</td></tr>' +
+      '<tr><th scope="row" class="infobox-label">Actions</th><td class="infobox-data"><ul><li>Shoulder abduction</li><li>flexion</li></ul></td></tr>' +
+      '</tbody></table>';
+    expect(parseInfoboxFacts(muscle)).toEqual([
+      { label: 'Origin', value: 'The anterior border of the clavicle, acromion' },
+      { label: 'Insertion', value: 'Deltoid tuberosity of humerus' },
+      { label: 'Artery', value: 'Thoracoacromial artery; posterior humeral circumflex artery' },
+      { label: 'Nerve', value: 'Axillary nerve' },
+      { label: 'Actions', value: 'Shoulder abduction; flexion' },
+    ]);
+    expect(parseInfoboxFacts('<p>No info box here</p>')).toEqual([]);
+    // List separators after headings or full stops stay readable (Radial artery, Pectoralis major)
+    const lists = '<table class="infobox"><tr><th class="infobox-label">Branches</th><td class="infobox-data">In the forearm:<br><a>Radial recurrent artery</a><br>Palmar branch</td></tr><tr><th class="infobox-label">Origin</th><td class="infobox-data">Clavicular head: the clavicle.<br>Sternocostal head: the sternum</td></tr></table>';
+    expect(parseInfoboxFacts(lists)).toEqual([
+      { label: 'Branches', value: 'In the forearm: Radial recurrent artery; Palmar branch' },
+      { label: 'Origin', value: 'Clavicular head: the clavicle; Sternocostal head: the sternum' },
+    ]);
+  });
+
+  it('fetches only the lead section for the details', async () => {
+    const urls: string[] = [];
+    const facts = await fetchFacts(async (u) => (urls.push(u), json({ parse: { text: '<table class="infobox"><tr><th class="infobox-label">Nerve</th><td class="infobox-data">Axillary nerve</td></tr></table>' } })), 'Deltoid muscle');
+    expect(facts).toEqual([{ label: 'Nerve', value: 'Axillary nerve' }]);
+    const q = new URL(urls[0]).searchParams;
+    expect([q.get('action'), q.get('page'), q.get('section'), q.get('origin')]).toEqual(['parse', 'Deltoid muscle', '0', '*']);
   });
 
   it('turns HTML credits into plain text', () => {

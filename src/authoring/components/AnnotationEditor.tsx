@@ -1,13 +1,13 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { BookOpen, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, ListX, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { CONFIDENT, categoryForKind, labelFor, type AnatomyEntry, type Suggestion } from '../../shared/anatomy/names';
 import { LIMITS, MAX_REGION_OUTLINES, type AnatomyStructureRef, type Annotation } from '../../shared/types';
 import { sanitiseUrl } from '../../shared/richtext';
 import { AssetResolverContext } from '../../ui/Assets';
 import { RichText } from '../../ui/RichText';
-import { StructureNames, WikiCredit, WikiFigure } from '../../ui/StructureInfo';
+import { StructureNames, WikiCredit, WikiFacts, WikiFigure } from '../../ui/StructureInfo';
 import type { MarkerState } from '../../viewer/types';
-import { enrichAnnotation, useWikiStatus } from '../anatomy/enrich';
+import { backfillFacts, enrichAnnotation, useWikiStatus } from '../anatomy/enrich';
 import { assetUrl } from '../state/assets';
 import { StructureAutocomplete, useAnatomyIndex } from './StructureAutocomplete';
 
@@ -50,6 +50,8 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
 
   const { index: anatomy, error: anatomyError } = useAnatomyIndex();
   const wikiState = useWikiStatus((st) => st.byAnnotation[a.id]);
+  // Annotations linked before info box details existed get them when opened.
+  useEffect(() => backfillFacts(modelId, a.id), [modelId, a.id]);
   // Suggest a link from the 3D part's own name ("Radial_artery_R.001"), never applied without a click.
   const partMatch = useMemo(() => {
     if (!anatomy || a.structure || !a.anchor.meshName) return null;
@@ -161,6 +163,10 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
                 {a.wiki.image && (
                   <button type="button" className="btn btn--sm btn--ghost" onClick={() => a.wiki && onChange({ wiki: { ...a.wiki, image: null } }, `${a.id}:wiki`)}><ImageOff /> Remove image</button>
                 )}
+                {!!a.wiki.facts?.length && (
+                  <button type="button" className="btn btn--sm btn--ghost" onClick={() => a.wiki && onChange({ wiki: { ...a.wiki, facts: [] } }, `${a.id}:wiki`)} data-testid="wiki-remove-facts"><ListX /> Remove details</button>
+                )}
+                <button type="button" className="btn btn--sm btn--ghost" onClick={() => void enrichAnnotation(modelId, a.id)} title="Fetch the current Wikipedia summary and details again (your own description text is kept)" data-testid="wiki-refresh"><RefreshCw /> Update from Wikipedia</button>
                 {!a.wiki.image && <span className="hint">No freely licensed image is available.</span>}
               </div>
             ) : wikiState?.state === 'none' ? (
@@ -237,6 +243,7 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
             <WikiFigure annotation={previewAnnotation} />
             {a.description.trim() ? <RichText text={a.description} /> : <p className="hint">No description yet.</p>}
             {a.link && sanitiseUrl(a.link.url) && <p><a href={a.link.url} target="_blank" rel="noopener noreferrer">{a.link.title || a.link.url}</a></p>}
+            <WikiFacts annotation={a} />
             <WikiCredit annotation={a} />
           </div>
         </AssetResolverContext.Provider>
