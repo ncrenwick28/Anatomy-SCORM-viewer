@@ -88,6 +88,23 @@ export async function buildScormPackage(input: BuildInput, onProgress?: (done: n
     if (!thumb) throw new PackageBuildError(`The thumbnail for "${m.title}" is missing from storage.`);
     const thumbPath = `thumbs/${dir}.${extFor(thumb.name, thumb.mime)}`;
     addEntry(thumbPath, thumb.blob, false);
+    // Wikipedia images travel inside the package (students never contact Wikipedia). A missing image is left
+    // out rather than failing the export: the annotation still has its text and credit.
+    const annotations: PackageModel['annotations'] = [];
+    for (const a of m.annotations) {
+      let wiki = a.wiki ?? null;
+      if (wiki?.image) {
+        const img = await input.readAsset(wiki.image.assetId);
+        if (img) {
+          const path = `images/${dir}/${slugify(a.id, 'image')}.${extFor(img.name, img.mime)}`;
+          addEntry(path, img.blob, false);
+          wiki = { ...wiki, image: { ...wiki.image, src: path } };
+        } else {
+          wiki = { ...wiki, image: null };
+        }
+      }
+      annotations.push({ ...a, label: a.label.trim(), category: a.category.trim(), ...(a.wiki !== undefined ? { wiki } : {}) });
+    }
     packageModels.push({
       id: m.id,
       title: m.title,
@@ -101,7 +118,7 @@ export async function buildScormPackage(input: BuildInput, onProgress?: (done: n
       format: m.format,
       files,
       view: m.view,
-      annotations: m.annotations.map((a) => ({ ...a, label: a.label.trim(), category: a.category.trim() })),
+      annotations,
       meshLabels: m.meshLabels,
       stats: { triangles: m.stats.triangles, meshCount: m.stats.meshCount, totalBytes: m.stats.totalBytes },
     });

@@ -1,7 +1,7 @@
 import { newId } from '../shared/ids';
 import { repairBackupJson } from '../shared/repair';
 import { backupSchema, formatZodError, type BackupManifest } from '../shared/schema';
-import { LIMITS, SCHEMA_VERSION, type ModelRecord, type Project } from '../shared/types';
+import { LIMITS, SCHEMA_VERSION, modelAssetIds, type ModelRecord, type Project } from '../shared/types';
 import { buildZip, isSafeArchivePath, readZip, type ZipEntry, ZipLimitError } from '../shared/zip';
 import type { AssetRecord, ProjectStore } from './ProjectStore';
 
@@ -29,10 +29,7 @@ export async function createBackup(store: ProjectStore, onProgress?: (done: numb
   const project = await store.getProject();
   const models = await store.listModels();
   const ids = new Set<string>();
-  for (const m of models) {
-    for (const a of m.assets) ids.add(a.id);
-    if (m.thumbnailAssetId) ids.add(m.thumbnailAssetId);
-  }
+  for (const m of models) for (const id of modelAssetIds(m)) ids.add(id);
   if (project.exportConfig.logoAssetId) ids.add(project.exportConfig.logoAssetId);
   const records: AssetRecord[] = [];
   const missing: string[] = [];
@@ -56,7 +53,11 @@ export async function createBackup(store: ProjectStore, onProgress?: (done: numb
       ...project.exportConfig,
       logoAssetId: project.exportConfig.logoAssetId && !missing.includes(project.exportConfig.logoAssetId) ? project.exportConfig.logoAssetId : null,
     },
-    models: models.map((m) => ({ ...m, thumbnailAssetId: m.thumbnailAssetId && !missing.includes(m.thumbnailAssetId) ? m.thumbnailAssetId : null })),
+    models: models.map((m) => ({
+      ...m,
+      thumbnailAssetId: m.thumbnailAssetId && !missing.includes(m.thumbnailAssetId) ? m.thumbnailAssetId : null,
+      annotations: m.annotations.map((a) => (a.wiki?.image && missing.includes(a.wiki.image.assetId) ? { ...a, wiki: { ...a.wiki, image: null } } : a)),
+    })),
     assets: records.map((r) => ({ id: r.id, path: `assets/${r.id}/${r.name}`, size: r.size, mime: r.mime, name: r.name })),
   };
   // A backup must always be restorable: repair cosmetic problems (e.g. an empty annotation label left in the
@@ -129,6 +130,12 @@ export async function parseBackup(file: Blob): Promise<ParsedBackup> {
       if (a.size !== ref.size) throw new BackupError(`Model "${m.title}": file "${ref.name}" does not match its recorded size.`);
     }
     if (!m.assets.some((a) => a.name === m.entryName)) throw new BackupError(`Model "${m.title}": entry file "${m.entryName}" is not among its files.`);
+    for (const a of m.annotations) {
+      if (a.wiki?.image && !byId.has(a.wiki.image.assetId)) {
+        warnings.push(`An image for annotation “${a.label}” in “${m.title}” is missing from the backup and was left out.`);
+        a.wiki.image = null;
+      }
+    }
     if (m.thumbnailAssetId && !byId.has(m.thumbnailAssetId)) {
       warnings.push(`The thumbnail for "${m.title}" is missing and will be regenerated.`);
       m.thumbnailAssetId = null;
@@ -176,6 +183,9 @@ export async function restoreBackup(store: ProjectStore, parsed: ParsedBackup, m
     rev: newId('rev'),
     assets: m.assets.map((a) => ({ ...a, id: mapAsset(a.id) })),
     thumbnailAssetId: m.thumbnailAssetId ? mapAsset(m.thumbnailAssetId) : null,
+    annotations: (m.annotations as ModelRecord['annotations']).map((a) =>
+      a.wiki?.image ? { ...a, wiki: { ...a.wiki, image: { ...a.wiki.image, assetId: mapAsset(a.wiki.image.assetId) } } } : a,
+    ),
     createdAt: now,
     updatedAt: now,
   }));

@@ -1,11 +1,24 @@
-import { useEffect, useId, useState } from 'react';
-import { Crosshair, Move, Trash2 } from 'lucide-react';
-import { LIMITS, type Annotation } from '../../shared/types';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { BookOpen, Crosshair, ImageOff, Link2, Link2Off, Loader2, Move, RefreshCw, Trash2 } from 'lucide-react';
+import { CONFIDENT, categoryForKind, labelFor, type AnatomyEntry, type Suggestion } from '../../shared/anatomy/names';
+import { LIMITS, type AnatomyStructureRef, type Annotation } from '../../shared/types';
 import { sanitiseUrl } from '../../shared/richtext';
+import { AssetResolverContext } from '../../ui/Assets';
 import { RichText } from '../../ui/RichText';
+import { StructureNames, WikiCredit, WikiFigure } from '../../ui/StructureInfo';
 import type { MarkerState } from '../../viewer/types';
+import { enrichAnnotation, useWikiStatus } from '../anatomy/enrich';
+import { assetUrl } from '../state/assets';
+import { StructureAutocomplete, useAnatomyIndex } from './StructureAutocomplete';
+
+const resolveStored = async (p: string) => (p.startsWith('asset:') ? (await assetUrl(p.slice(6))) ?? '' : p);
+
+function structureRef(e: AnatomyEntry): AnatomyStructureRef {
+  return { id: e.id, name: e.name, latin: e.latin, kind: e.kind, ta98: e.ta98, group: e.system || e.region, wikipediaTitle: e.wikipediaTitle };
+}
 
 interface Props {
+  modelId: string;
   annotation: Annotation;
   index: number;
   categories: string[];
@@ -20,7 +33,7 @@ interface Props {
 }
 
 /** Edit form plus a live preview of what students will read. */
-export function AnnotationEditor({ annotation: a, index, categories, state, moving, onChange, onDelete, onToggleMove, onMoveToCentre, onFocusOnModel, labelRef }: Props) {
+export function AnnotationEditor({ modelId, annotation: a, index, categories, state, moving, onChange, onDelete, onToggleMove, onMoveToCentre, onFocusOnModel, labelRef }: Props) {
   const uid = useId();
   const [linkUrl, setLinkUrl] = useState(a.link?.url ?? '');
   const [linkTitle, setLinkTitle] = useState(a.link?.title ?? '');
@@ -30,6 +43,39 @@ export function AnnotationEditor({ annotation: a, index, categories, state, movi
     setLinkTitle(a.link?.title ?? '');
     setTouched(false);
   }, [a.id]);
+
+  const { index: anatomy, error: anatomyError } = useAnatomyIndex();
+  const wikiState = useWikiStatus((st) => st.byAnnotation[a.id]);
+  // Suggest a link from the 3D part's own name ("Radial_artery_R.001"), never applied without a click.
+  const partMatch = useMemo(() => {
+    if (!anatomy || a.structure || !a.anchor.meshName) return null;
+    const best = anatomy.match(a.anchor.meshName, 1)[0];
+    return best && best.confidence >= CONFIDENT ? best : null;
+  }, [anatomy, a.structure, a.anchor.meshName]);
+
+  const link = (s: Suggestion) => {
+    const patch: Partial<Annotation> = {
+      label: labelFor(s.entry, s.side).slice(0, LIMITS.maxAnnotationLabel),
+      structure: structureRef(s.entry),
+      wiki: null,
+    };
+    if (!a.category.trim()) patch.category = categoryForKind(s.entry.kind);
+    // Text that came from the previous structure's article is replaced by the new structure's.
+    if (a.wiki?.textUsed && a.description.trim() === a.wiki.extract.trim()) patch.description = '';
+    // Saved at once, with no network; the description and image follow in the background.
+    onChange(patch, `${a.id}:structure`);
+    void enrichAnnotation(modelId, a.id);
+  };
+  const unlink = () => {
+    const patch: Partial<Annotation> = { structure: null, wiki: null };
+    if (a.wiki?.textUsed && a.description.trim() === a.wiki.extract.trim()) patch.description = '';
+    onChange(patch, `${a.id}:structure`);
+    useWikiStatus.getState().set(a.id, null);
+  };
+  const previewAnnotation = useMemo<Annotation>(
+    () => (a.wiki?.image ? { ...a, wiki: { ...a.wiki, image: { ...a.wiki.image, src: `asset:${a.wiki.image.assetId}` } } } : a),
+    [a],
+  );
 
   const labelErr = !a.label.trim() ? 'Enter a short label. An empty label is replaced by “Annotation n” when you leave the field.' : null;
   const linkErr = linkUrl.trim() && !sanitiseUrl(linkUrl) ? 'Enter a full web address starting with http:// or https:// (it is not saved until valid).' : null;
@@ -54,10 +100,75 @@ export function AnnotationEditor({ annotation: a, index, categories, state, movi
 
       <div className="field">
         <label htmlFor={`${uid}-label`}>Label</label>
-        <input id={`${uid}-label`} ref={labelRef} className="input" value={a.label} maxLength={LIMITS.maxAnnotationLabel} onChange={(e) => onChange({ label: e.target.value }, `${a.id}:label`)} onBlur={() => { setTouched(true); const t = a.label.trim(); if (!t) onChange({ label: `Annotation ${index + 1}` }, `${a.id}:label`); else if (t !== a.label) onChange({ label: t }, `${a.id}:label`); }} aria-invalid={touched && !!labelErr} aria-describedby={`${uid}-label-err`} data-testid="annotation-label" />
+        <StructureAutocomplete
+          id={`${uid}-label`}
+          inputRef={labelRef}
+          index={anatomy}
+          value={a.label}
+          maxLength={LIMITS.maxAnnotationLabel}
+          onTextChange={(text) => onChange({ label: text }, `${a.id}:label`)}
+          onPick={link}
+          onBlur={() => { setTouched(true); const t = a.label.trim(); if (!t) onChange({ label: `Annotation ${index + 1}` }, `${a.id}:label`); else if (t !== a.label) onChange({ label: t }, `${a.id}:label`); }}
+          aria-invalid={touched && !!labelErr}
+          aria-describedby={`${uid}-label-err ${uid}-label-hint`}
+          data-testid="annotation-label"
+        />
         <span id={`${uid}-label-err`} className="error-text" role={touched && labelErr ? 'alert' : undefined}>{touched ? labelErr : ''}</span>
-        <span className="hint">A short anatomical name, e.g. “Left ventricle”. {a.label.length}/{LIMITS.maxAnnotationLabel}</span>
+        <span id={`${uid}-label-hint`} className="hint">
+          A short anatomical name, e.g. “Left ventricle”. {anatomyError ? 'Suggestions are unavailable: the anatomy names database could not be loaded.' : 'Start typing to choose from the anatomy database (English, Latin or abbreviations).'} {a.label.length}/{LIMITS.maxAnnotationLabel}
+        </span>
       </div>
+
+      {partMatch && (
+        <div className="callout callout--info ann-edit__note" data-testid="part-match">
+          <span>The part name “{a.anchor.meshName}” matches <strong>{labelFor(partMatch.entry, partMatch.side)}</strong>{partMatch.entry.latin ? <> (<i lang="la">{partMatch.entry.latin}</i>)</> : null}.</span>
+          <button type="button" className="btn btn--sm" onClick={() => link(partMatch)}><Link2 /> Link</button>
+        </div>
+      )}
+
+      {a.structure && (
+        <div className="ann-struct" data-testid="linked-structure">
+          <div className="ann-struct__head">
+            <Link2 size={16} aria-hidden="true" />
+            <div className="ann-struct__names">
+              <strong>{a.structure.name}</strong>
+              {a.structure.latin && <span className="ann-struct__latin" lang="la">{a.structure.latin}</span>}
+              <span className="hint">
+                {a.structure.kind.replace('_', ' ')}
+                {a.structure.group && ` · ${a.structure.group}`} · {a.structure.id}
+                {a.structure.ta98 && ` · TA98 ${a.structure.ta98}`}
+              </span>
+            </div>
+            <button type="button" className="btn btn--sm btn--ghost" onClick={unlink} title="Remove the link to the anatomy database (the label and description stay)" data-testid="structure-unlink"><Link2Off /> Unlink</button>
+          </div>
+          <div className="ann-struct__wiki" aria-live="polite">
+            {wikiState?.state === 'loading' ? (
+              <span className="hint"><Loader2 className="spin-icon" size={14} aria-hidden="true" /> Fetching the description and image from Wikipedia… You can keep working.</span>
+            ) : wikiState?.state === 'error' ? (
+              <span className="error-text" role="alert">
+                {wikiState.message} The structure link is saved.{' '}
+                <button type="button" className="btn btn--sm" onClick={() => void enrichAnnotation(modelId, a.id)}><RefreshCw /> Try again</button>
+              </span>
+            ) : a.wiki ? (
+              <div className="btn-row">
+                {!a.wiki.textUsed && (
+                  <button type="button" className="btn btn--sm" onClick={() => a.wiki && onChange({ description: a.wiki.extract, wiki: { ...a.wiki, textUsed: true } }, `${a.id}:description`)} data-testid="wiki-use-text"><BookOpen /> {a.description.trim() ? 'Replace description with Wikipedia summary' : 'Use Wikipedia summary'}</button>
+                )}
+                {a.wiki.image && (
+                  <button type="button" className="btn btn--sm btn--ghost" onClick={() => a.wiki && onChange({ wiki: { ...a.wiki, image: null } }, `${a.id}:wiki`)}><ImageOff /> Remove image</button>
+                )}
+                {!a.wiki.image && <span className="hint">No freely licensed image is available.</span>}
+              </div>
+            ) : wikiState?.state === 'none' ? (
+              <span className="hint">{wikiState.message}</span>
+            ) : !a.structure.wikipediaTitle ? (
+              <span className="hint">No linked Wikipedia article. Students see the names and identifiers.</span>
+            ) : (
+              <button type="button" className="btn btn--sm" onClick={() => void enrichAnnotation(modelId, a.id)}><RefreshCw /> Fetch description from Wikipedia</button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="field">
         <label htmlFor={`${uid}-desc`}>Description</label>
         <textarea id={`${uid}-desc`} className="textarea" rows={5} value={a.description} maxLength={LIMITS.maxAnnotationDescription} onChange={(e) => onChange({ description: e.target.value }, `${a.id}:description`)} data-testid="annotation-description" />
@@ -92,12 +203,17 @@ export function AnnotationEditor({ annotation: a, index, categories, state, movi
 
       <div className="ann-edit__preview" aria-label="How students will see this annotation">
         <h4>Student view</h4>
-        <div className="ann-edit__preview-card">
-          <strong>{a.label || '(no label)'}</strong>
-          {a.category && <span className="chip chip--accent" style={{ marginLeft: 8 }}>{a.category}</span>}
-          {a.description.trim() ? <RichText text={a.description} /> : <p className="hint">No description yet.</p>}
-          {a.link && sanitiseUrl(a.link.url) && <p><a href={a.link.url} target="_blank" rel="noopener noreferrer">{a.link.title || a.link.url}</a></p>}
-        </div>
+        <AssetResolverContext.Provider value={resolveStored}>
+          <div className="ann-edit__preview-card">
+            <strong>{a.label || '(no label)'}</strong>
+            {a.category && <span className="chip chip--accent" style={{ marginLeft: 8 }}>{a.category}</span>}
+            <StructureNames annotation={a} />
+            <WikiFigure annotation={previewAnnotation} />
+            {a.description.trim() ? <RichText text={a.description} /> : <p className="hint">No description yet.</p>}
+            {a.link && sanitiseUrl(a.link.url) && <p><a href={a.link.url} target="_blank" rel="noopener noreferrer">{a.link.title || a.link.url}</a></p>}
+            <WikiCredit annotation={a} />
+          </div>
+        </AssetResolverContext.Provider>
       </div>
     </section>
   );

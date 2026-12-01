@@ -331,6 +331,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                 <div className="ws-ann-edit">
                   <AnnotationEditor
                     key={selected.id}
+                    modelId={model.id}
                     annotation={selected}
                     index={selectedIdx}
                     categories={categories}

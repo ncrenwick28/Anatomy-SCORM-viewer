@@ -1,7 +1,7 @@
 # Architecture and extension guide
 
 ## Deployment model
-A **static, client-only web application**. There is no server, database, account system or third-party service. Build once (`npm run build`) and host `dist/` on any static web server (a folder on a web host, a university web space, GitHub Pages, `npx serve dist`). It needs a modern browser with WebGL 2 and IndexedDB. Use HTTPS (or `localhost`) so the browser may grant persistent storage; it also works over plain HTTP.
+A **static, client-only web application**. There is no server, database or account system. The only third-party service is Wikipedia, contacted by the authoring app (never by packages) when an annotation is linked to an anatomy structure. Build once (`npm run build`) and host `dist/` on any static web server (a folder on a web host, a university web space, GitHub Pages, `npx serve dist`). It needs a modern browser with WebGL 2 and IndexedDB. Use HTTPS (or `localhost`) so the browser may grant persistent storage; it also works over plain HTTP.
 
 The same repository builds two artefacts:
 
@@ -73,6 +73,13 @@ Each frame the markers' world positions are projected. Every ≈70 ms after the 
 
 ## Student quiz (`src/shared/quiz.ts`, `src/player/Quiz.tsx`)
 The "Quiz" tab (the `selfStudy` feature flag, kept under that name so old projects and backups still load) asks the learner to click on a named structure. `useQuiz` is a small state machine (`intro → asking → feedback → results`); while a question is open the viewer is given **no annotations** (nothing gives the answer away) and is put in pick mode. A click is turned into an anchor (`mesh key + local position`) and judged by `judgePick`: right if the nearest annotation on the clicked mesh is the target. Feedback draws only the answer's marker and turns the camera to it. The results screen shows the score, offers "retry the ones I missed", and a recap filterable by right / wrong-or-skipped; selecting a recap row shows that structure on the model. The logic in `quiz.ts` is pure and unit-tested; the whole journey is covered by the exported-package e2e test. The quiz does not change completion and is not sent to the LMS.
+
+## Anatomy database and Wikipedia (`src/shared/anatomy/`, `src/authoring/anatomy/`)
+- `scripts/build-anatomy-index.py` turns `data/anatomy/anatomy.sqlite.gz` (FMA/Uberon/Wikidata, from the anatomy-meta-app project) into `public/anatomy/anatomy-names.v1.json.gz`: structures sorted by prominence plus synonyms, Latin names and abbreviations. No Wikipedia text.
+- `shared/anatomy/names.ts` (`AnatomyIndex`): word-prefix autocomplete over a sorted word list (binary search on the longest typed word), and exact part-name matching ported from `anatomy_db.py` (side words and exporter noise removed, abbreviations expanded; 1.0 exact, 0.99 synonym, 0.97 abbreviation, 0.94 expanded). Fuzzy matches are deliberately not offered.
+- `shared/anatomy/wikipedia.ts`: REST `page/summary` for text and revision, action-API `imageinfo` for the image's licence and author; only free licences on Commons; temporary failures retried with backoff, missing articles reported as such.
+- `authoring/anatomy/enrich.ts`: runs after the link is saved; per-browser cache in its own IndexedDB database `anatomy-wiki-cache` (by structure id, revision checked after 30 days, "no article" remembered); the image becomes a project asset; the annotation is patched only if it is still linked to the same structure.
+- Data: `Annotation.structure` (`AnatomyStructureRef`) and `Annotation.wiki` (`WikiReference`, with `image.assetId`). Both optional, so older projects and backups load unchanged. `modelAssetIds()` includes annotation images wherever assets are kept, backed up, merged or deleted. The exporter copies images to `images/<model>/` and sets `image.src`; the preview uses `asset:<id>`.
 
 ## Extending
 - **New student feature flag:** add it to `PlayerFeatures` and `DEFAULT_FEATURES` (`types.ts`), the zod schema (`schema.ts`), the checkbox list in `ExportPage.tsx`, and read it in `player/ModelView.tsx` / `Gallery.tsx`.

@@ -68,6 +68,59 @@ export interface AnnotationLink {
   title: string;
 }
 
+/**
+ * A structure from the bundled anatomy names database (FMA, Uberon, Wikidata) that an annotation is linked to.
+ * Saved with the annotation, so it needs neither the database nor a network connection afterwards.
+ */
+export interface AnatomyStructureRef {
+  /** Database id, e.g. "FMA:7088". */
+  id: string;
+  /** Preferred English name (UK spelling). */
+  name: string;
+  latin: string;
+  /** Kind of structure: artery, bone, muscle, nerve, organ, … */
+  kind: string;
+  /** Terminologia Anatomica (TA98) id, or ''. */
+  ta98: string;
+  /** Body system or region it belongs to, or ''. */
+  group: string;
+  /** English Wikipedia article title, or '' when the structure has none. */
+  wikipediaTitle: string;
+}
+
+/** An image from Wikimedia Commons, stored as a project asset so packages never contact Wikipedia. */
+export interface WikiImage {
+  assetId: string;
+  /**
+   * Path the student player loads. Not stored in the project: the exporter sets it to the file inside the
+   * package and the preview to an `asset:<id>` pseudo-path.
+   */
+  src?: string;
+  width: number;
+  height: number;
+  /** Author / creator as plain text. */
+  artist: string;
+  /** Licence short name, e.g. "CC BY-SA 4.0" or "Public domain". */
+  licence: string;
+  licenceUrl: string;
+  /** Commons file description page. */
+  sourceUrl: string;
+}
+
+/** Wikipedia summary attached to an annotation when its structure is picked from the database. */
+export interface WikiReference {
+  title: string;
+  url: string;
+  /** Article revision the summary came from. */
+  revision: string;
+  /** Plain-text summary (lead paragraph). */
+  extract: string;
+  /** True when the summary text was put into the annotation's description (so the text credit is shown). */
+  textUsed: boolean;
+  image: WikiImage | null;
+  fetchedAt: string;
+}
+
 export interface Annotation {
   id: string;
   label: string;
@@ -77,8 +130,23 @@ export interface Annotation {
   /** Counts towards the "view all required annotations" completion rule. */
   required: boolean;
   anchor: AnnotationAnchor;
+  /** Linked structure from the anatomy database (optional). */
+  structure?: AnatomyStructureRef | null;
+  /** Wikipedia description and image fetched for the linked structure (optional). */
+  wiki?: WikiReference | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Licence of Wikipedia article text. */
+export const WIKIPEDIA_TEXT_LICENCE = { name: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' } as const;
+
+/** Every asset a model refers to: its files, its thumbnail and annotation images. */
+export function modelAssetIds(m: Pick<ModelRecord, 'assets' | 'thumbnailAssetId' | 'annotations'>): string[] {
+  const ids = m.assets.map((a) => a.id);
+  if (m.thumbnailAssetId) ids.push(m.thumbnailAssetId);
+  for (const a of m.annotations ?? []) if (a.wiki?.image?.assetId) ids.push(a.wiki.image.assetId);
+  return ids;
 }
 
 export interface AssetRef {

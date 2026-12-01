@@ -42,6 +42,7 @@ They drive the built application and **the exported ZIP itself** (unzipped and s
 | 9. Annotations and default views match authoring | `02` camera target/up/direction/fov identical, distance differs only by the documented aspect compensation, every annotation's world position identical |
 | 10. Completion, resume, LMS failure | `02` (with `scorm-again` and the mock LMS): completion by rule, nothing completes early, valid values, `suspend_data` ≤ 4096, resume with "Welcome back", no API → standalone claims, `LMSInitialize` failure, failing writes then recovery, LMS that throws |
 | Regression tests for review findings | `04`: restorable backups, two-tab conflicts, "viewed" with the list switched off, same-named textures in folders, `incomplete` re-sent after a failed launch, orphan sweep, saved-view indicator and focus order, axe on a populated export page, corrupt-model message |
+| Anatomy autocomplete and Wikipedia | `05` (Wikipedia mocked; tests never contact it): suggestions while typing, keyboard pick, link saved at once, description/image/credits filled in the background, cache reuse, outage → *Try again* without blocking the save, unlink; exported package carries the image, Latin name and credits and makes no external requests. Unit: `anatomyNames` (real index: ranking, Latin/abbreviation/side handling, part-name matching), `anatomyWiki` (API parsing incl. current response shape, licence filter, retries, export/backup/merge/delete of annotation images) |
 | Other requirements | `03`: markers hidden behind geometry; structure hide/isolate/persist; keyboard control of the viewer and list; no leaked viewers after leaving a model; student preview separate from authoring; backup/restore into a fresh browser profile; responsive layouts (390/820/1280 px, no horizontal scroll); **axe-core** (WCAG 2.0/2.1 A and AA) on library, import dialog, export, help, workspace tabs, player gallery/model/annotations |
 
 ## Results
@@ -54,6 +55,8 @@ Recorded after the fixes for independent review 2 (build of commit `39200f1`):
 | Unit tests (`npm test`) | **108 passed** of 108 (9 files) |
 | Browser tests (`npx playwright test`, single worker, software WebGL) | **44 passed**, 1 skipped (`sample.spec.ts`, which only runs for `npm run sample:export`), 0 failed — 10.0 minutes |
 | axe-core (WCAG 2.0/2.1 A + AA) | no serious or critical violations on any screen scanned (library, import dialog, export with and without listed checks, help, workspace tabs, player gallery/model/annotations) |
+
+**Anatomy autocomplete change (2026-12-01):** type-check clean; unit tests **146 passed**; browser tests `01`, `02`, `04`, `05` all pass. Two failures exist on `main` before this change as well and are unrelated to it: the axe scan reports a colour-contrast issue on a `code` element in the import dialog, and `02` test 8 sees the console message "Permissions policy violation: unload is not allowed" from the player's `unload` listener in the current Chromium (with that one message ignored, all of `02` passes).
 
 `tests/e2e/04-review-fixes.spec.ts` holds a regression test for each defect the independent reviews found and that was fixed (A-01, A-02, A-03/A-22, A-21, A-23, P-01, P-02, P-21 and several smaller ones).
 
