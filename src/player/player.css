@@ -96,6 +96,16 @@
 .pl-ann-scroll { flex: 1 1 0; min-height: 170px; overflow: auto; margin: 0 -6px; padding: 0 6px; }
 .pl-ann-detail { flex: 0 0 auto; min-height: 0; max-height: 56%; display: flex; flex-direction: column; }
 .pl-ann-detail .ann-detail { max-height: 100%; }
+/* With an annotation open, its card gets most of the panel: the list shrinks to a short strip (it scrolls), and
+   "Expand" hides it entirely. */
+.pl-tabpanel--ann.has-selection .pl-ann-scroll { flex: 0 1 auto; min-height: 96px; max-height: 25%; }
+.pl-tabpanel--ann.has-selection .pl-ann-detail { flex: 1 1 0; max-height: none; min-height: 0; }
+.pl-tabpanel--ann.has-selection .pl-ann-detail .ann-detail { height: 100%; }
+/* The whole card scrolls as one (title, image, text, credits), so the reading area is as tall as the card; only
+   the navigation buttons stay pinned at the bottom. */
+.pl-ann-detail .ann-detail { overflow-y: auto; overscroll-behavior: contain; }
+.pl-ann-detail .ann-detail__body { overflow: visible; flex: 1 0 auto; }
+.pl-ann-detail .ann-detail__foot { position: sticky; bottom: 0; z-index: 1; background: var(--surface); border-radius: 0 0 var(--radius) var(--radius); }
 .pl-ann-prompt { padding: 12px; border: 1px dashed var(--border-strong); border-radius: 10px; margin: 0; text-align: center; }
 .pl-about { display: grid; gap: 14px; }
 .pl-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 0.92rem; }
@@ -117,6 +127,7 @@
   .pl-panel { min-height: 360px; max-height: 80vh; }
   .pl-stage.is-expanded, .pl-stage:fullscreen { grid-template-rows: 55% 45%; }
   .pl-ann-detail { max-height: none; }
+  .pl-tabpanel--ann.has-selection .pl-ann-detail { flex: 1 0 auto; }
 }
 @media (max-width: 560px) {
   .pl-vp-tools .btn { font-size: 0.8rem; padding: 0 9px; }
