@@ -1,4 +1,4 @@
-import type { WikiSummary } from '../../shared/anatomy/wikipedia';
+import type { WikiFact, WikiSummary } from '../../shared/anatomy/wikipedia';
 
 /**
  * Per-browser cache of Wikipedia summaries and images, keyed by structure id. Kept in its own IndexedDB
@@ -23,6 +23,8 @@ export interface WikiCacheEntry {
   checkedAt: number;
   summary: WikiSummary | null;
   image: CachedImage | null;
+  /** Info box fields; undefined when not fetched yet (entries from older versions) or the fetch failed. */
+  facts?: WikiFact[];
 }
 
 /** Re-check the article revision after this long. */

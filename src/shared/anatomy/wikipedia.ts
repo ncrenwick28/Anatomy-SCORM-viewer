@@ -126,7 +126,9 @@ export function stripHtml(html: string): string {
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&quot;/g, '"')
-      .replace(/&#0?39;/g, "'");
+      .replace(/&#0?39;/g, "'")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
   }
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -201,4 +203,83 @@ export async function fetchImage(fetchFn: FetchLike, file: string, fallback: Wik
     };
   }
   return null;
+}
+
+/** One row of a Wikipedia info box ("Origin", "Nerve", "Innervates", …). */
+export interface WikiFact {
+  label: string;
+  value: string;
+}
+
+export const MAX_FACTS = 12;
+const MAX_FACT_VALUE = 400;
+/** Identifier rows that the structure link already shows, or that mean nothing to students. */
+const SKIP_LABEL = /^(latin|greek|mesh|ta98|ta2|fma|te|th|neuronames|neurolex id|dorlands\/elsevier|gray's|anatomical terms.*|pronunciation|identifiers)$/i;
+
+function cellText(html: string): string {
+  const cleaned = html
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<sup[^>]*class="[^"]*reference[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<br\s*\/?>/gi, '; ')
+    .replace(/<\/li>\s*<li[^>]*>/gi, '; ');
+  return stripHtml(cleaned)
+    .replace(/\[\s*(\d+|[a-z]|citation needed|note \d+)\s*\]/gi, '')
+    .replace(/[,;]?\s*;\s*([,;]\s*)*/g, '; ')
+    .replace(/:\s*;\s*/g, ': ')
+    .replace(/\.\s*;\s*/g, '; ')
+    .replace(/^[;\s]+|[;\s]+$/g, '')
+    .replace(/\s+([,.;])/g, '$1')
+    .trim();
+}
+
+/**
+ * The anatomy fields of an article's info box: the rows of its "Details" part (muscles: Origin, Insertion,
+ * Artery, Nerve, Actions, Antagonist; nerves: From, Innervates; arteries: Source, Branches, Supplies; …).
+ * Identifier rows (Latin, TA98, FMA, MeSH…) and images are left out.
+ */
+export function parseInfoboxFacts(html: string): WikiFact[] {
+  const start = html.search(/<table[^>]*class="[^"]*\binfobox\b/i);
+  if (start < 0) return [];
+  // Rows up to the end of the first info box table (anatomy info boxes do not nest tables).
+  const end = html.indexOf('</table>', start);
+  const table = html.slice(start, end < 0 ? undefined : end);
+  const facts: WikiFact[] = [];
+  let section = '';
+  for (const row of table.match(/<tr[\s\S]*?<\/tr>/gi) ?? []) {
+    const header = row.match(/<th[^>]*class="[^"]*infobox-header[^"]*"[^>]*>([\s\S]*?)<\/th>/i);
+    if (header) {
+      section = cellText(header[1]).toLowerCase();
+      continue;
+    }
+    if (section === 'identifiers') continue;
+    const label = row.match(/<th[^>]*class="[^"]*infobox-label[^"]*"[^>]*>([\s\S]*?)<\/th>/i);
+    const data = row.match(/<td[^>]*class="[^"]*infobox-data[^"]*"[^>]*>([\s\S]*?)<\/td>/i);
+    if (!label || !data) continue;
+    const l = cellText(label[1]).replace(/:$/, '');
+    const v = cellText(data[1]);
+    if (!l || !v || SKIP_LABEL.test(l) || facts.some((f) => f.label === l)) continue;
+    facts.push({ label: l.slice(0, 60), value: v.length > MAX_FACT_VALUE ? `${v.slice(0, MAX_FACT_VALUE - 1).trimEnd()}…` : v });
+    if (facts.length >= MAX_FACTS) break;
+  }
+  return facts;
+}
+
+/** The info box fields of an article (lead section only, so the request stays small). */
+export async function fetchFacts(fetchFn: FetchLike, title: string): Promise<WikiFact[]> {
+  const params = new URLSearchParams({
+    action: 'parse',
+    format: 'json',
+    formatversion: '2',
+    origin: '*',
+    page: title,
+    prop: 'text',
+    section: '0',
+    redirects: '1',
+    disablelimitreport: '1',
+    disableeditsection: '1',
+  });
+  const { status, body } = await getJson(fetchFn, `${WIKIPEDIA_HOST}/w/api.php?${params}`);
+  if (status < 200 || status >= 300) throw new TemporaryFetchError(`Wikipedia answered HTTP ${status}.`);
+  const html = (body as any)?.parse?.text;
+  return typeof html === 'string' ? parseInfoboxFacts(html) : [];
 }

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { fetchImage, fetchSummary, NoArticleError, withRetries, type FetchLike, type WikiSummary } from '../../shared/anatomy/wikipedia';
+import { fetchFacts, fetchImage, fetchSummary, NoArticleError, withRetries, type FetchLike, type WikiFact, type WikiSummary } from '../../shared/anatomy/wikipedia';
 import { newId, nowIso } from '../../shared/ids';
 import { LIMITS, type Annotation, type WikiReference } from '../../shared/types';
 import { getDb } from '../state/db';
@@ -31,7 +31,7 @@ const inFlight = new Map<string, Promise<WikiCacheEntry>>();
 /** Cached card when fresh; otherwise re-checks the article (cheap when the revision has not changed). */
 async function loadCard(structureId: string, title: string): Promise<WikiCacheEntry> {
   const cached = await getCached(structureId);
-  if (cached && Date.now() - cached.checkedAt < WIKI_CACHE_MAX_AGE_MS && (cached.status === 'none' || cached.summary?.title)) return cached;
+  if (cached && Date.now() - cached.checkedAt < WIKI_CACHE_MAX_AGE_MS && (cached.status === 'none' || (cached.summary?.title && cached.facts))) return cached;
   let summary: WikiSummary;
   try {
     summary = await withRetries(() => fetchSummary(fetchImpl, title));
@@ -56,7 +56,15 @@ async function loadCard(structureId: string, title: string): Promise<WikiCacheEn
       image = cached?.summary?.imageFile === summary.imageFile ? cached.image : null; // keep the text even if the image failed
     }
   }
-  const entry: WikiCacheEntry = { structureId, status: 'ok', checkedAt: Date.now(), summary, image };
+  let facts: WikiFact[] | undefined = sameRevision ? cached!.facts : undefined;
+  if (!facts) {
+    try {
+      facts = await withRetries(() => fetchFacts(fetchImpl, summary.title));
+    } catch {
+      facts = undefined; // the text and image still go in; the fields are fetched again next time
+    }
+  }
+  const entry: WikiCacheEntry = { structureId, status: 'ok', checkedAt: Date.now(), summary, image, facts };
   await putCached(entry);
   return entry;
 }
@@ -102,8 +110,11 @@ export async function enrichAnnotation(modelId: string, annotationId: string): P
     return;
   }
   const s = card.summary;
-  let image: WikiReference['image'] = null;
-  if (card.image) {
+  const before = findAnnotation(modelId, annotationId);
+  // Updating an annotation that already has Wikipedia content keeps the author's image choice (kept or removed).
+  const keepImage = !!before?.wiki;
+  let image: WikiReference['image'] = keepImage ? before!.wiki!.image : null;
+  if (card.image && !keepImage) {
     const assetId = newId('asset');
     try {
       const db = await getDb();
@@ -121,11 +132,34 @@ export async function enrichAnnotation(modelId: string, annotationId: string): P
     return;
   }
   const extract = s.extract.slice(0, LIMITS.maxAnnotationDescription);
-  const useText = !current.description.trim();
-  const wiki: WikiReference = { title: s.title, url: s.url, revision: s.revision, extract, textUsed: useText, image, fetchedAt: nowIso() };
+  const description = current.description.trim();
+  // Fill an empty description, or refresh one that is still the unedited Wikipedia summary.
+  const useText = !description || (!!current.wiki?.textUsed && description === current.wiki.extract.trim());
+  const wiki: WikiReference = {
+    title: s.title,
+    url: s.url,
+    revision: s.revision,
+    extract,
+    textUsed: useText || !!current.wiki?.textUsed,
+    ...(card.facts ? { facts: card.facts } : current.wiki?.facts ? { facts: current.wiki.facts } : {}),
+    image: keepImage ? current.wiki?.image ?? null : image,
+    fetchedAt: nowIso(),
+  };
   useStudio.getState().updateModel(modelId, (m) => ({
     ...m,
     annotations: m.annotations.map((a) => (a.id === annotationId ? { ...a, wiki, description: useText ? extract : a.description, updatedAt: nowIso() } : a)),
   }));
   status(annotationId, { state: 'done' });
+}
+
+const backfilled = new Set<string>();
+/**
+ * Annotations linked before info box fields existed get them once per session, in the background, when the
+ * author opens them. Nothing else about the annotation changes unless its description is the unedited summary.
+ */
+export function backfillFacts(modelId: string, annotationId: string): void {
+  const a = findAnnotation(modelId, annotationId);
+  if (!a?.structure?.wikipediaTitle || !a.wiki || a.wiki.facts || backfilled.has(annotationId)) return;
+  backfilled.add(annotationId);
+  void enrichAnnotation(modelId, annotationId);
 }
