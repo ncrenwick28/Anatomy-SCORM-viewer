@@ -59,6 +59,7 @@ export const regionOutlineSchema = z.object({
   up: vec3,
   points: z.array(z.tuple([finite, finite])).min(3).max(MAX_OUTLINE_POINTS),
   hidden: z.array(z.string().max(200)).max(5000),
+  view: cameraViewSchema.optional(),
 });
 
 export const answerRegionSchema = z.object({ outlines: z.array(regionOutlineSchema).max(MAX_REGION_OUTLINES) });

@@ -83,6 +83,8 @@ export class ViewerCore {
   private lastOcclusion = 0;
 
   private pickMode = false;
+  /** While true the learner cannot rotate, pan or zoom (the quiz shows a structure from the view its answer area was drawn in). */
+  private cameraLocked = false;
   private width = 1;
   private height = 1;
   private dirty = true;
@@ -268,6 +270,7 @@ export class ViewerCore {
   }
 
   resetView(animate = true): void {
+    if (this.cameraLocked) return;
     const v = this.getEffectiveDefaultView();
     if (v) this.applyView(v, { animate });
   }
@@ -314,6 +317,7 @@ export class ViewerCore {
   }
 
   rotateBy(azimuthDeg: number, polarDeg: number): void {
+    if (this.cameraLocked) return;
     const offset = this.camera.position.clone().sub(this.controls.target);
     const sph = new THREE.Spherical().setFromVector3(offset);
     sph.theta -= rad(azimuthDeg);
@@ -327,6 +331,7 @@ export class ViewerCore {
   }
 
   zoomBy(factor: number): void {
+    if (this.cameraLocked) return;
     const offset = this.camera.position.clone().sub(this.controls.target);
     const d = THREE.MathUtils.clamp(offset.length() * factor, this.controls.minDistance, this.controls.maxDistance);
     offset.setLength(d);
@@ -338,6 +343,7 @@ export class ViewerCore {
 
   /** Pan in screen space; dx/dy are fractions of the visible height. */
   panBy(dx: number, dy: number): void {
+    if (this.cameraLocked) return;
     const dist = this.camera.position.distanceTo(this.controls.target);
     const visibleH = 2 * Math.tan(rad(this.camera.fov / 2)) * dist;
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
@@ -619,6 +625,7 @@ export class ViewerCore {
    * the model comes into view. Keeps the current distance within sensible bounds.
    */
   focusAnnotation(id: string, animate = true): boolean {
+    if (this.cameraLocked) return false;
     const a = this.annotations.find((x) => x.id === id);
     if (!a || !this.root) return false;
     const mesh = this.anchorMeshes.get(id);
@@ -651,6 +658,33 @@ export class ViewerCore {
     const up = new THREE.Vector3(...o.up).transformDirection(m);
     const right = forward.clone().cross(up).normalize();
     return { eye, forward, up, right };
+  }
+
+  /** Stops (or allows again) every way of moving the camera: mouse, touch, keyboard and the view buttons. */
+  setCameraLocked(on: boolean): void {
+    this.cameraLocked = on;
+    this.controls.enabled = !on;
+    this.container.classList.toggle('av-viewer--locked', on);
+  }
+
+  isCameraLocked(): boolean {
+    return this.cameraLocked;
+  }
+
+  /**
+   * Moves the camera to the view an outline was drawn from (works while the camera is locked). Outlines saved
+   * before views were stored are rebuilt from their eye and direction.
+   */
+  showOutlineView(o: RegionOutline, animate = true): void {
+    if (!this.root) return;
+    if (o.view) {
+      this.applyView(o.view, { animate, preserveFraming: true });
+      return;
+    }
+    const b = this.outlineBasis(o);
+    const dist = Math.max(b.eye.distanceTo(this.boundsCenter), this.radius * 0.1);
+    this.camera.up.copy(b.up);
+    this.flyTo(b.eye.clone(), b.eye.clone().addScaledVector(b.forward, dist), animate && !reducedMotion() ? 550 : 0);
   }
 
   /** Meshes that were shown while an outline was drawn (only these count and block the view). */
@@ -693,6 +727,7 @@ export class ViewerCore {
       up: [ul.x, ul.y, ul.z].map(r6) as Vec3,
       points: poly,
       hidden: this.getEffectiveHiddenMeshKeys(),
+      view: this.getCameraView(),
     };
   }
 
@@ -903,6 +938,7 @@ export class ViewerCore {
   };
 
   private handleKey(e: KeyboardEvent): void {
+    if (this.cameraLocked) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const step = e.shiftKey ? 0.06 : 7;
     let handled = true;

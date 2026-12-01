@@ -20,6 +20,8 @@
 }
 .av-viewer canvas:active { cursor: grabbing; }
 .av-viewer--picking canvas { cursor: crosshair; }
+.av-viewer--locked canvas, .av-viewer--locked canvas:active { cursor: default; }
+.av-viewer--locked.av-viewer--picking canvas { cursor: crosshair; }
 .av-viewer canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--av-accent), inset 0 0 0 5px #fff; }
 
 .av-markers { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }

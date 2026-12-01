@@ -21,6 +21,8 @@ export interface ViewportProps {
   pickMode?: boolean;
   /** Quiz answer area drawn as an outline on the model. */
   region?: AnswerRegion | null;
+  /** Fixes the camera (no rotate, pan or zoom) and hides the view controls. */
+  cameraLocked?: boolean;
   /** When set, dragging over the model draws a freehand loop (instead of moving the camera); called with the loop in client coordinates. */
   onDrawLoop?: ((points: { x: number; y: number }[]) => void) | null;
   dracoPath?: string;
@@ -114,6 +116,7 @@ export function Viewport(props: ViewportProps) {
         viewer.setShowHiddenMarkers(p.showHiddenMarkers);
         viewer.setPickMode(!!p.pickMode);
         viewer.setRegionOverlay(p.region ?? null);
+        viewer.setCameraLocked(!!p.cameraLocked);
         if (p.applySavedView !== false) viewer.resetView(false);
         setLoad({ status: 'ready' });
         p.onLoaded?.(info, viewer);
@@ -133,6 +136,7 @@ export function Viewport(props: ViewportProps) {
   useEffect(() => void viewerRef.current?.setShowHiddenMarkers(props.showHiddenMarkers), [props.showHiddenMarkers]);
   useEffect(() => void viewerRef.current?.setPickMode(!!props.pickMode), [props.pickMode]);
   useEffect(() => void viewerRef.current?.setRegionOverlay(props.region ?? null), [props.region]);
+  useEffect(() => void viewerRef.current?.setCameraLocked(!!props.cameraLocked), [props.cameraLocked]);
   useEffect(() => void viewerRef.current?.setBackground(props.view.background as BackgroundSetting), [props.view.background]);
   useEffect(() => void viewerRef.current?.setLighting(props.view.lighting as LightingSettings), [props.view.lighting]);
   useEffect(() => void viewerRef.current?.setDefaultView(props.view.camera), [props.view.camera]);
@@ -175,8 +179,9 @@ export function Viewport(props: ViewportProps) {
           <button className="btn btn--primary" type="button" onClick={() => location.reload()}>Reload</button>
         </div>
       )}
-      {ready && (
+      {ready && (props.cameraLocked ? props.fullscreen : true) && (
         <div className="vp__controls" role="toolbar" aria-label="View controls">
+          {!props.cameraLocked && (<>
           <div className="vp__group">
             <button type="button" className="btn btn--icon btn--sm" aria-label={panMode ? 'Pan left' : 'Rotate left'} title={panMode ? 'Pan left' : 'Rotate left'} onClick={() => rot(-step, 0)}><ArrowLeft /></button>
             <button type="button" className="btn btn--icon btn--sm" aria-label={panMode ? 'Pan right' : 'Rotate right'} title={panMode ? 'Pan right' : 'Rotate right'} onClick={() => rot(step, 0)}><ArrowRight /></button>
@@ -188,8 +193,9 @@ export function Viewport(props: ViewportProps) {
             <button type="button" className="btn btn--icon btn--sm" aria-label="Zoom in" title="Zoom in" onClick={() => v()?.zoomBy(0.8)}><ZoomIn /></button>
             <button type="button" className="btn btn--icon btn--sm" aria-label="Zoom out" title="Zoom out" onClick={() => v()?.zoomBy(1.25)}><ZoomOut /></button>
           </div>
+          </>)}
           <div className="vp__group">
-            <button type="button" className="btn btn--sm" onClick={() => v()?.resetView(true)} title="Return to the default view (0)"><RotateCcw /> Reset view</button>
+            {!props.cameraLocked && <button type="button" className="btn btn--sm" onClick={() => v()?.resetView(true)} title="Return to the default view (0)"><RotateCcw /> Reset view</button>}
             {props.fullscreen && (
               <button type="button" className="btn btn--icon btn--sm" aria-label={props.fullscreen.active ? 'Exit full screen' : 'Full screen'} title={props.fullscreen.active ? 'Exit full screen' : 'Full screen'} onClick={props.fullscreen.toggle}>
                 {props.fullscreen.active ? <Minimize2 /> : <Maximize2 />}

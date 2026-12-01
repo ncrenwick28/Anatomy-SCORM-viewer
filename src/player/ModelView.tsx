@@ -107,9 +107,34 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
     const t = setTimeout(() => viewerRef.current?.ensureMarkerVisible(quizShownId), 60);
     return () => clearTimeout(t);
   }, [quizShownId, quizPhase]);
-  const showOnModel = useCallback((id: string) => {
-    setTimeout(() => viewerRef.current?.focusAnnotation(id, true), 80);
-  }, []);
+  const showOnModel = useCallback(
+    (id: string) => {
+      // A structure with a drawn answer area is shown from the view the area was drawn in.
+      const outline = annotations.find((a) => a.id === id)?.region?.outlines[0];
+      setTimeout(() => (outline ? viewerRef.current?.showOutlineView(outline, true) : viewerRef.current?.focusAnnotation(id, true)), 80);
+    },
+    [annotations],
+  );
+
+  // While a question about a structure with a drawn answer area is open, the model is fixed in the view the area
+  // was drawn in (with the structures that were hidden then hidden again), so the learner cannot rotate it.
+  const lockOutline = quizOn && (quizPhase === 'asking' || quizPhase === 'feedback') ? quiz.current?.region?.outlines[0] ?? null : null;
+  const savedVisibility = useRef<{ hidden: string[]; isolated: string | null } | null>(null);
+  useEffect(() => {
+    const v = viewerRef.current;
+    if (!v) return;
+    if (lockOutline) {
+      savedVisibility.current ??= { hidden: v.getHiddenKeys(), isolated: v.getIsolatedKey() };
+      v.isolate(null);
+      v.setHiddenKeys(lockOutline.hidden);
+      v.showOutlineView(lockOutline, true);
+    } else if (savedVisibility.current) {
+      const saved = savedVisibility.current;
+      savedVisibility.current = null;
+      v.setHiddenKeys(saved.hidden);
+      if (saved.isolated) v.isolate(saved.isolated);
+    }
+  }, [lockOutline]);
 
   const select = useCallback(
     (id: string | null, fromList = false) => {
@@ -180,6 +205,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
           showMarkers={quizOn || showMarkers}
           showHiddenMarkers={!quizOn && showHidden}
           pickMode={quizOn && quiz.picking}
+          cameraLocked={!!lockOutline}
           region={quizOn && quiz.selectedId ? quizPool.find((a) => a.id === quiz.selectedId)?.region ?? null : null}
           onPick={(r) => quizOn && quiz.picking && quiz.pick(r ? { meshKey: r.anchor.meshKey, position: r.anchor.position } : null)}
           view={model.view}
