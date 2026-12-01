@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { Annotation, AnnotationAnchor, BackgroundSetting, CameraView, LightingSettings, Vec3 } from '../shared/types';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { insideWithAllowance, outlineSize, projectToOutline, simplifyOutline, type Pt } from '../shared/region';
+import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, CameraView, LightingSettings, RegionOutline, Vec3 } from '../shared/types';
 import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING } from '../shared/types';
 import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, frameBox } from './framing';
 import { disposeModel, loadModelSource } from './loader';
@@ -61,6 +65,11 @@ export class ViewerCore {
   private hiddenKeys = new Set<string>();
   private isolatedKey: string | null = null;
   private pickables: THREE.Mesh[] = [];
+  /** Every mesh of the model with its key, whether shown or not. */
+  private meshKeyOf = new Map<THREE.Mesh, string>();
+  private region: AnswerRegion | null = null;
+  private regionGroup: THREE.Group | null = null;
+  private regionMaterials: LineMaterial[] = [];
 
   private annotations: Annotation[] = [];
   private anchorMeshes = new Map<string, THREE.Mesh>();
@@ -184,9 +193,16 @@ export class ViewerCore {
     this.hiddenKeys.clear();
     this.isolatedKey = null;
     this.initialView = frameBox(this.box, DEFAULT_VIEW_DIRECTION, this.camera.fov, this.camera.aspect);
+    this.meshKeyOf.clear();
+    result.root.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh) return;
+      const k = keyOf(result.root, o);
+      if (k !== null) this.meshKeyOf.set(o as THREE.Mesh, k);
+    });
     this.rebuildPickables();
     this.resolveAnchors();
     this.resetView(false);
+    this.buildRegionOverlay();
     this.markDirty(true);
     return result.info;
   }
@@ -217,6 +233,8 @@ export class ViewerCore {
     }
     this.structure = [];
     this.pickables = [];
+    this.meshKeyOf.clear();
+    this.disposeRegionOverlay();
     this.anchorMeshes.clear();
     this.occlusion.clear();
     this.markers.clear();
@@ -624,6 +642,181 @@ export class ViewerCore {
     if (state === 'occluded' || state === 'offscreen') this.focusAnnotation(id, true);
   }
 
+  // ──────────────────────── quiz answer areas ────────────────────────
+  /** An outline's eye and axes in world space (outlines are stored in the model's own space). */
+  private outlineBasis(o: RegionOutline) {
+    const m = this.root!.matrixWorld;
+    const eye = new THREE.Vector3(...o.eye).applyMatrix4(m);
+    const forward = new THREE.Vector3(...o.forward).transformDirection(m);
+    const up = new THREE.Vector3(...o.up).transformDirection(m);
+    const right = forward.clone().cross(up).normalize();
+    return { eye, forward, up, right };
+  }
+
+  /** Meshes that were shown while an outline was drawn (only these count and block the view). */
+  private outlineMeshes(o: RegionOutline): THREE.Mesh[] {
+    const hidden = new Set(o.hidden);
+    const out: THREE.Mesh[] = [];
+    for (const [m, k] of this.meshKeyOf) if (!hidden.has(k)) out.push(m);
+    return out;
+  }
+
+  /**
+   * Turns a freehand loop drawn over the viewport (client coordinates) into an answer-area outline, seen from
+   * the current camera. Null when the loop is too small or no model is loaded.
+   */
+  outlineFromClientPoints(points: { x: number; y: number }[]): RegionOutline | null {
+    const root = this.root;
+    if (!root) return null;
+    this.camera.updateMatrixWorld();
+    root.updateWorldMatrix(true, false);
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+    const forward = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 2).normalize().negate();
+    const raw: Pt[] = [];
+    for (const p of points) {
+      this.raycaster.setFromCamera(this.pointerToNdc(p.x, p.y), this.camera);
+      const d = this.raycaster.ray.direction;
+      const f = d.dot(forward);
+      if (f > 1e-9) raw.push([d.dot(right) / f, d.dot(up) / f]);
+    }
+    const poly = simplifyOutline(raw);
+    if (!poly) return null;
+    const inv = root.matrixWorld.clone().invert();
+    const eye = this.camera.position.clone().applyMatrix4(inv);
+    const fl = forward.clone().transformDirection(inv);
+    const ul = up.clone().transformDirection(inv);
+    const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+    return {
+      eye: [eye.x, eye.y, eye.z].map(r6) as Vec3,
+      forward: [fl.x, fl.y, fl.z].map(r6) as Vec3,
+      up: [ul.x, ul.y, ul.z].map(r6) as Vec3,
+      points: poly,
+      hidden: this.getEffectiveHiddenMeshKeys(),
+    };
+  }
+
+  /** True when nothing (that was shown while the outline was drawn) lies between the eye and the point. */
+  private seenFrom(eye: THREE.Vector3, p: THREE.Vector3, meshes: THREE.Mesh[]): boolean {
+    const dir = p.clone().sub(eye);
+    const dist = dir.length();
+    if (dist < 1e-9) return true;
+    const eps = Math.max(this.radius * 0.01, 1e-6);
+    (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
+    this.raycaster.set(eye, dir.divideScalar(dist));
+    this.raycaster.near = 0;
+    this.raycaster.far = dist + eps;
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    this.raycaster.far = Infinity;
+    return !hits.length || hits[0].distance >= dist - eps;
+  }
+
+  /**
+   * Whether a surface point (mesh key + position in that mesh's space, as the quiz receives a click) lies in
+   * an answer area: inside one of its outlines, grown or shrunk by `allowancePercent` of the outline's size,
+   * and visible from where that outline was drawn.
+   */
+  regionContainsPoint(region: AnswerRegion | null | undefined, hit: { meshKey: string; position: Vec3 }, allowancePercent = 0): boolean {
+    const root = this.root;
+    if (!root || !region?.outlines.length) return false;
+    const mesh = findByKey(root, hit.meshKey) as THREE.Mesh | null;
+    if (!mesh || !mesh.isMesh) return false;
+    root.updateWorldMatrix(true, true);
+    const p = new THREE.Vector3(...hit.position).applyMatrix4(mesh.matrixWorld);
+    for (const o of region.outlines) {
+      if (o.hidden.includes(hit.meshKey)) continue;
+      const b = this.outlineBasis(o);
+      const pt = projectToOutline({ eye: b.eye.toArray() as Vec3, forward: b.forward.toArray() as Vec3, up: b.up.toArray() as Vec3 }, p.toArray() as Vec3);
+      if (!pt || !insideWithAllowance(pt, o.points, allowancePercent)) continue;
+      if (this.seenFrom(b.eye, p, this.outlineMeshes(o))) return true;
+    }
+    return false;
+  }
+
+  /** Draws the outline of an answer area on the model's surface (null removes it). */
+  setRegionOverlay(region: AnswerRegion | null | undefined): void {
+    this.region = region?.outlines.length ? region : null;
+    this.buildRegionOverlay();
+  }
+
+  private disposeRegionOverlay(): void {
+    if (!this.regionGroup) return;
+    this.scene.remove(this.regionGroup);
+    this.regionGroup.traverse((o) => (o as LineSegments2).geometry?.dispose());
+    this.regionMaterials.forEach((m) => m.dispose());
+    this.regionGroup = null;
+    this.regionMaterials = [];
+    this.markDirty();
+  }
+
+  private buildRegionOverlay(): void {
+    this.disposeRegionOverlay();
+    const root = this.root;
+    if (!root || !this.region) return;
+    root.updateWorldMatrix(true, true);
+    const positions: number[] = [];
+    const lift = this.radius * 0.004;
+    const maxJump = this.radius * 0.06;
+    (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
+    this.raycaster.near = 0;
+    this.raycaster.far = Infinity;
+    for (const o of this.region.outlines) {
+      const b = this.outlineBasis(o);
+      const meshes = this.outlineMeshes(o);
+      const step = Math.max(outlineSize(o.points) / 160, 1e-9);
+      const samples: (THREE.Vector3 | null)[] = [];
+      for (let i = 0; i < o.points.length; i++) {
+        const a = o.points[i];
+        const c = o.points[(i + 1) % o.points.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / step));
+        for (let k = 0; k < n; k++) {
+          const x = a[0] + ((c[0] - a[0]) * k) / n;
+          const y = a[1] + ((c[1] - a[1]) * k) / n;
+          const dir = b.forward.clone().addScaledVector(b.right, x).addScaledVector(b.up, y).normalize();
+          this.raycaster.set(b.eye, dir);
+          const hit = this.raycaster.intersectObjects(meshes, false)[0];
+          if (!hit) {
+            samples.push(null);
+            continue;
+          }
+          const nrm = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : dir.clone().negate();
+          samples.push(hit.point.clone().addScaledVector(nrm, lift));
+        }
+      }
+      for (let i = 0; i < samples.length; i++) {
+        const p = samples[i];
+        const q = samples[(i + 1) % samples.length];
+        if (p && q && p.distanceTo(q) < maxJump) positions.push(p.x, p.y, p.z, q.x, q.y, q.z);
+      }
+    }
+    if (!positions.length) return;
+    const group = new THREE.Group();
+    group.name = 'answer-area';
+    const make = (color: number, width: number, order: number) => {
+      const geo = new LineSegmentsGeometry();
+      geo.setPositions(positions);
+      // Neither line writes depth, so the bright core always draws over its dark edge (both still hide behind the model).
+      const mat = new LineMaterial({ color, linewidth: width, worldUnits: false, depthWrite: false });
+      mat.resolution.set(this.width, this.height);
+      this.regionMaterials.push(mat);
+      const line = new LineSegments2(geo, mat);
+      line.renderOrder = order;
+      line.raycast = () => undefined;
+      group.add(line);
+    };
+    make(0x062b38, 6, 10);
+    make(0x34d6ff, 3, 11);
+    this.regionGroup = group;
+    this.scene.add(group);
+    this.markDirty();
+  }
+
+  /** Number of drawn line segments of the answer-area overlay (for tests). */
+  regionOverlaySegments(): number {
+    const line = this.regionGroup?.children[0] as LineSegments2 | undefined;
+    return line ? (line.geometry as LineSegmentsGeometry).attributes.instanceStart.count : 0;
+  }
+
   // ───────────────────────────── picking ─────────────────────────────
   setPickMode(on: boolean): void {
     this.pickMode = on;
@@ -759,6 +952,7 @@ export class ViewerCore {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.regionMaterials.forEach((m) => m.resolution.set(w, h));
     this.markDirty(true);
   }
 
@@ -893,6 +1087,9 @@ export class ViewerCore {
       h: this.height,
     };
     const view = opts.view ?? this.getEffectiveDefaultView();
+    // The answer-area outline is an editing aid, never part of a thumbnail.
+    const overlay = this.regionGroup;
+    if (overlay) overlay.visible = false;
     try {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(width, height, false);
@@ -929,6 +1126,7 @@ export class ViewerCore {
       ctx.drawImage(this.canvas, 0, 0, width, height);
       return await new Promise<Blob>((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('Thumbnail encoding failed.'))), 'image/jpeg', opts.quality ?? 0.86));
     } finally {
+      if (overlay) overlay.visible = true;
       this.renderer.setPixelRatio(saved.pr);
       this.renderer.setSize(saved.w, saved.h, false);
       this.camera.aspect = saved.aspect;

@@ -7,7 +7,7 @@ import { ProgressTracker } from '../../player/tracker';
 import { accentTheme, contrastRatio, isValidHex, normaliseHex } from '../../shared/color';
 import { COMPLETION_RULE_LABELS } from '../../shared/completion';
 import { newId, nowIso } from '../../shared/ids';
-import { LIMITS, MAX_MIN_ACTIVE_MINUTES, type CompletionRule, type PlayerFeatures } from '../../shared/types';
+import { DEFAULT_QUIZ_ALLOWANCE, LIMITS, MAX_MIN_ACTIVE_MINUTES, MAX_QUIZ_ALLOWANCE, MIN_QUIZ_ALLOWANCE, type CompletionRule, type PlayerFeatures } from '../../shared/types';
 import { RichText } from '../../ui/RichText';
 import { AssetThumb } from '../components/AssetThumb';
 import { download } from '../components/BackupMenu';
@@ -51,6 +51,10 @@ export function ExportPage({ onGoLibrary }: { onGoLibrary: () => void }) {
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [accentText, setAccentText] = useState(config.accent);
   const [minutesText, setMinutesText] = useState(String(config.minActiveMinutes));
+  const [allowanceText, setAllowanceText] = useState(String(config.quizAllowance ?? DEFAULT_QUIZ_ALLOWANCE));
+  const allowanceNum = Number(allowanceText.trim());
+  const allowanceValid = /^[-+]?\d{1,3}$/.test(allowanceText.trim()) && allowanceNum >= MIN_QUIZ_ALLOWANCE && allowanceNum <= MAX_QUIZ_ALLOWANCE;
+  const allowance = config.quizAllowance ?? DEFAULT_QUIZ_ALLOWANCE;
   const minutesValid = /^\d{1,3}$/.test(minutesText.trim()) && Number(minutesText) <= MAX_MIN_ACTIVE_MINUTES;
 
   useEffect(() => setAccentText(config.accent), [config.accent]);
@@ -246,6 +250,20 @@ export function ExportPage({ onGoLibrary }: { onGoLibrary: () => void }) {
                 </label>
               ))}
             </div>
+            {config.features.selfStudy && (
+              <div className="field" style={{ marginTop: 12 }}>
+                <label htmlFor="exp-quiz-allowance">Quiz answer area allowance (%)</label>
+                <input id="exp-quiz-allowance" className="input" type="number" inputMode="numeric" min={MIN_QUIZ_ALLOWANCE} max={MAX_QUIZ_ALLOWANCE} step={1} style={{ maxWidth: '8rem' }} value={allowanceText} aria-invalid={!allowanceValid} aria-describedby="exp-quiz-allowance-hint"
+                  onChange={(e) => { setAllowanceText(e.target.value); const v = e.target.value.trim(); const n = Number(v); if (/^[-+]?\d{1,3}$/.test(v) && n >= MIN_QUIZ_ALLOWANCE && n <= MAX_QUIZ_ALLOWANCE) set({ quizAllowance: n }); }} data-testid="export-quiz-allowance" />
+                {!allowanceValid
+                  ? <span className="error-text" role="alert">Enter a whole number from {MIN_QUIZ_ALLOWANCE} to {MAX_QUIZ_ALLOWANCE}.</span>
+                  : <span className="hint" id="exp-quiz-allowance-hint">{allowance > 0
+                      ? `A click up to ${allowance}% of a structure's size outside the area you drew around it still counts as correct.`
+                      : allowance < 0
+                        ? `The area you drew is shrunk by ${-allowance}% of the structure's size, so clicks must be well inside the edge.`
+                        : 'Only clicks inside the area you drew count as correct.'} Positive numbers make the quiz more forgiving, negative numbers stricter. Applies to annotations with a drawn answer area.</span>}
+              </div>
+            )}
           </section>
 
           <section className="card" aria-labelledby="exp-completion">

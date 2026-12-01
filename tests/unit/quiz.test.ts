@@ -70,3 +70,24 @@ describe('summary', () => {
     for (const p of [0, 30, 50, 70, 90, 100]) expect(resultMessage(p).length).toBeGreaterThan(5);
   });
 });
+
+describe('judgePick with drawn answer areas', () => {
+  const region = { outlines: [{ eye: [0, 0, 5] as [number, number, number], forward: [0, 0, -1] as [number, number, number], up: [0, 1, 0] as [number, number, number], points: [[0, 0], [1, 0], [1, 1]] as [number, number][], hidden: [] }] };
+  const withRegion = (a: Annotation): Annotation => ({ ...a, region });
+  const pool = [withRegion(ann('a', '0/0')), withRegion(ann('b', '0/0', [1, 0, 0])), ann('c', '0/0', [2, 0, 0])];
+
+  it('is correct only when the click is in the target area', () => {
+    expect(judgePick('a', pool, { meshKey: '0/0', position: [0, 0, 0] }, (x) => x.id === 'a')).toEqual({ correct: true, clickedId: 'a' });
+    // The nearest marker is the target, but the click is outside its area.
+    expect(judgePick('a', pool, { meshKey: '0/0', position: [0, 0, 0] }, () => false)).toEqual({ correct: false, clickedId: null });
+  });
+  it('names the structure whose area was clicked when wrong', () => {
+    expect(judgePick('a', pool, { meshKey: '0/0', position: [0, 0, 0] }, (x) => x.id === 'b')).toEqual({ correct: false, clickedId: 'b' });
+  });
+  it('counts overlapping areas as correct when the target is among them', () => {
+    expect(judgePick('b', pool, { meshKey: '0/0', position: [0, 0, 0] }, () => true).correct).toBe(true);
+  });
+  it('falls back to the nearest marker for annotations without an area', () => {
+    expect(judgePick('c', pool, { meshKey: '0/0', position: [2, 0, 0] }, () => false)).toEqual({ correct: true, clickedId: 'c' });
+  });
+});

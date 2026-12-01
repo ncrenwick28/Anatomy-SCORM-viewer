@@ -23,7 +23,7 @@ import { useStudio } from '../state/store';
 import { toast } from '../state/toasts';
 import { patchAnnotation, useAnnotationHistory } from '../state/useHistory';
 
-type Mode = 'view' | 'place' | 'move';
+type Mode = 'view' | 'place' | 'move' | 'draw';
 
 export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string; onBack: () => void; onGoExport: () => void }) {
   const model = useStudio((s) => s.models.find((m) => m.id === modelId) ?? null);
@@ -55,6 +55,8 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   const [cameraChanged, setCameraChanged] = useState(false);
   const [structureChanged, setStructureChanged] = useState(false);
   const [announce, setAnnounce] = useState('');
+  /** While drawing an answer area: whose, whether it adds to the existing outlines, whether the annotation was just added, and whether drags move the camera instead. */
+  const [draw, setDraw] = useState<{ id: string; add: boolean; isNew: boolean; moveView: boolean } | null>(null);
 
   // Open the model's files as blob URLs for the viewer.
   useEffect(() => {
@@ -99,8 +101,10 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
       history.commit([...model.annotations, a], `${a.id}:label`);
       setSelectedId(a.id);
       setTab('annotations');
-      setMode('view');
-      setAnnounce(`Annotation ${model.annotations.length + 1} added. Edit its label and description.`);
+      // Next step: draw around the structure to define the quiz answer area (can be skipped).
+      setDraw({ id: a.id, add: false, isNew: true, moveView: false });
+      setMode('draw');
+      setAnnounce(`Annotation ${model.annotations.length + 1} added. Now draw around the edge of the structure, or skip this step. Then edit its label and description.`);
       requestAnimationFrame(() => {
         labelRef.current?.focus();
         labelRef.current?.select();
@@ -118,6 +122,35 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     },
     [model, selectedId, history],
   );
+
+  const startDraw = (add: boolean) => {
+    if (!selectedId) return;
+    if (mode === 'draw' && draw?.id === selectedId) return endDraw();
+    setDraw({ id: selectedId, add, isNew: false, moveView: false });
+    setMode('draw');
+  };
+
+  const endDraw = () => {
+    setDraw(null);
+    setMode('view');
+  };
+
+  const onDrawLoop = (points: { x: number; y: number }[]) => {
+    const v = viewerRef.current;
+    const target = draw && model?.annotations.find((x) => x.id === draw.id);
+    if (!v || !model || !draw || !target) return endDraw();
+    const outline = v.outlineFromClientPoints(points);
+    if (!outline) return void toast.info('That loop was too small. Drag all the way around the edge of the structure.');
+    const outlines = draw.add && target.region ? [...target.region.outlines, outline] : [outline];
+    const region = { outlines };
+    history.commit(patchAnnotation(model.annotations, target.id, { region }));
+    if (!v.regionContainsPoint(region, target.anchor, 0)) toast.info('The marker is outside the area you drew. Check that you drew around the right structure, or reposition the marker.');
+    else toast.ok(draw.add ? 'Outline added to the quiz answer area.' : 'Quiz answer area saved.');
+    setAnnounce('Quiz answer area saved.');
+    const wasNew = draw.isNew;
+    endDraw();
+    if (wasNew) requestAnimationFrame(() => { labelRef.current?.focus(); labelRef.current?.select(); });
+  };
 
   const onPick = (r: PickResult | null) => {
     if (!r) {
@@ -146,7 +179,10 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
 
   const select = (id: string | null, fromList = false) => {
     setSelectedId(id);
-    setMode((m) => (m === 'move' ? 'view' : m));
+    if (mode === 'move' || (mode === 'draw' && draw?.id !== id)) {
+      setMode('view');
+      setDraw(null);
+    }
     if (id) {
       setTab('annotations');
       if (fromList) viewerRef.current?.ensureMarkerVisible(id);
@@ -182,6 +218,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
       if (e.key === 'Escape' && mode !== 'view') {
         setMode('view');
+        setDraw(null);
         e.stopPropagation();
       } else if ((e.ctrlKey || e.metaKey) && !typing && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -194,6 +231,11 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [mode, history]);
+
+  // Leave drawing if the annotation disappears (deleted, or undone).
+  useEffect(() => {
+    if (draw && !annotations.some((a) => a.id === draw.id)) endDraw();
+  });
 
   const previewContent = useMemo(() => (model ? buildPreviewContent(project.exportConfig, project.regions, project.systems, [model]) : null), [model, project]);
   const previewTracker = useMemo(() => new ProgressTracker(previewContent ?? ({ packageId: 'x', contentHash: 'x', completion: 'open-all', models: [] } as never), { api: null, storage: null }), [previewContent]);
@@ -252,7 +294,9 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               showHiddenMarkers={showHidden}
               view={model.view}
               labelFor={labelFor}
-              pickMode={mode !== 'view'}
+              pickMode={mode === 'place' || mode === 'move'}
+              region={selected?.region ?? null}
+              onDrawLoop={mode === 'draw' && draw && !draw.moveView ? onDrawLoop : null}
               viewerRef={viewerRef}
               dracoPath={`${import.meta.env.BASE_URL}lib/draco/`}
               fullscreen={fullscreen}
@@ -281,7 +325,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               }}
               overlay={
                 <div className="ws-tools" role="toolbar" aria-label="Annotation tools">
-                  <button type="button" className="btn btn--sm btn--primary" aria-pressed={mode === 'place'} onClick={() => setMode((m) => (m === 'place' ? 'view' : 'place'))} data-testid="add-annotation"><Plus /> Add annotation</button>
+                  <button type="button" className="btn btn--sm btn--primary" aria-pressed={mode === 'place'} onClick={() => { setDraw(null); setMode((m) => (m === 'place' ? 'view' : 'place')); }} data-testid="add-annotation"><Plus /> Add annotation</button>
                   <button type="button" className="btn btn--sm" onClick={() => pickCentre('place')} title="Adds a marker at the point in the centre of the viewport. A keyboard-friendly alternative to clicking." data-testid="add-at-centre"><Crosshair /> Add at centre</button>
                   <button type="button" className="btn btn--sm btn--icon" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo annotation change" title="Undo (Ctrl+Z)" data-testid="undo"><Undo2 /></button>
                   <button type="button" className="btn btn--sm btn--icon" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo annotation change" title="Redo (Ctrl+Shift+Z)" data-testid="redo"><Redo2 /></button>
@@ -291,11 +335,21 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               }
             />
           )}
-          {mode !== 'view' && (
+          {(mode === 'place' || mode === 'move') && (
             <div className="ws-banner" role="status" data-testid="mode-banner">
               <strong>{mode === 'place' ? 'Click on the model to place the marker' : `Click the model to move “${selected?.label ?? 'the marker'}”`}</strong>
               <span>Drag to rotate first if the spot is not visible. Press Esc to cancel.</span>
               <button type="button" className="btn btn--sm" onClick={() => setMode('view')}>Cancel</button>
+            </div>
+          )}
+          {mode === 'draw' && draw && (
+            <div className="ws-banner" role="status" data-testid="draw-banner">
+              <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
+              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : 'Press and drag one loop around the structure. Inside it becomes the quiz answer area. You can zoom with the wheel.'}</span>
+              <span className="btn-row">
+                <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>
+                <button type="button" className="btn btn--sm" onClick={() => { const wasNew = draw.isNew; endDraw(); if (wasNew) labelRef.current?.focus(); }} data-testid="draw-skip">{draw.isNew ? 'Skip for now' : 'Cancel'}</button>
+              </span>
             </div>
           )}
           <p className="sr-only" role="status" aria-live="polite">{announce}</p>
@@ -340,9 +394,11 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                     labelRef={labelRef}
                     onChange={(patch, key) => history.commit(patchAnnotation(model.annotations, selected.id, patch), key)}
                     onDelete={() => void deleteSelected()}
-                    onToggleMove={() => setMode((m) => (m === 'move' ? 'view' : 'move'))}
+                    onToggleMove={() => { setDraw(null); setMode((m) => (m === 'move' ? 'view' : 'move')); }}
                     onMoveToCentre={() => pickCentre('move')}
                     onFocusOnModel={() => viewerRef.current?.focusAnnotation(selected.id, true)}
+                    drawing={mode === 'draw' && draw?.id === selected.id}
+                    onDrawRegion={startDraw}
                   />
                 </div>
               )}

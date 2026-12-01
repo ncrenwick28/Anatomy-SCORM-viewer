@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, Eye, EyeOff, MapPin, Info, Layers, GraduationCap } from 'lucide-react';
 import type { PackageContent, PackageModel } from '../shared/content';
+import { DEFAULT_QUIZ_ALLOWANCE, type Annotation } from '../shared/types';
 import { AnnotationDetail, AnnotationList } from '../ui/AnnotationPanel';
 import { AssetResolverContext } from '../ui/Assets';
 import { useFullscreen } from '../ui/hooks';
@@ -48,7 +49,12 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
     const hidden = model.view.hiddenMeshKeys;
     return annotations.filter((a) => !hidden.some((k) => a.anchor.meshKey === k || a.anchor.meshKey.startsWith(`${k}/`)));
   }, [annotations, model.view.hiddenMeshKeys]);
-  const quiz = useQuiz(quizPool);
+  const allowance = content.quizAllowance ?? DEFAULT_QUIZ_ALLOWANCE;
+  const inRegion = useCallback(
+    (a: Annotation, hit: { meshKey: string; position: [number, number, number] }) => viewerRef.current?.regionContainsPoint(a.region, hit, allowance) ?? false,
+    [allowance],
+  );
+  const quiz = useQuiz(quizPool, inRegion);
   const quizAvailable = f.selfStudy && quizPool.length > 0;
   const quizOn = quizAvailable && tab === 'quiz';
   const viewed = useMemo(() => new Set(state.progress.viewed[model.id] ?? []), [state.progress.viewed, model.id]);
@@ -168,6 +174,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
           showMarkers={quizOn || showMarkers}
           showHiddenMarkers={!quizOn && showHidden}
           pickMode={quizOn && quiz.picking}
+          region={quizOn && quiz.selectedId ? quizPool.find((a) => a.id === quiz.selectedId)?.region ?? null : null}
           onPick={(r) => quizOn && quiz.picking && quiz.pick(r ? { meshKey: r.anchor.meshKey, position: r.anchor.position } : null)}
           view={model.view}
           dracoPath={dracoPath}

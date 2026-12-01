@@ -76,5 +76,8 @@ Recorded after the fixes for independent review 2 (build of commit `39200f1`):
 - The native browser "unsaved changes" dialog (verified at the `beforeunload` event level because headless Chromium does not show it).
 - Very large models (>100 MB) and very large projects; performance was checked only on the small demonstration models and a 3-mesh fixture.
 
+### Quiz answer areas
+`tests/unit/region.test.ts` (polygon, allowance, projection, loop tidying, repair) and new `judgePick` cases in `quiz.test.ts`; e2e `06-answer-areas.spec.ts`: placing a marker opens the drawing step, a stroke that encloses nothing is refused, a drawn loop is saved, clicks inside / just outside (with 0 and +20 %) / far away / on the far side of the model are judged correctly, a negative allowance shrinks the area, add-another-side, remove and undo, skip, and the export allowance setting with validation.
+
 ### Quiz change (after the independent reviews)
 The self-study switch was replaced by the click-the-structure quiz at the lecturer's request. This change was **not** part of either independent review. Verified: typecheck clean; 108 unit tests (10 new, for the judging, question-selection and scoring logic); e2e `02` (9 tests) including a full quiz run in the exported package (a click that misses the model, skip, wrong click on another structure, correct clicks on the model and from the list, score 5/7 = 71%, right/wrong recap and filter, retry the missed ones to 2/2, markers hidden while a question is open) with axe scans of the question, wrong-answer and results screens; the other e2e files (01, 03, 04) passed before a final tab-bar style tweak, after which the responsive test was re-run. Visual check by screenshot in headless Chromium only.

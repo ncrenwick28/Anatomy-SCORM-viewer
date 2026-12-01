@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DEFAULT_MIN_ACTIVE_MINUTES, LIMITS, MAX_MIN_ACTIVE_MINUTES, SCHEMA_VERSION } from './types';
+import { DEFAULT_MIN_ACTIVE_MINUTES, LIMITS, MAX_MIN_ACTIVE_MINUTES, MAX_OUTLINE_POINTS, MAX_QUIZ_ALLOWANCE, MAX_REGION_OUTLINES, MIN_QUIZ_ALLOWANCE, SCHEMA_VERSION } from './types';
 
 /** Runtime validation of imported project data (backups, demo content). */
 
@@ -53,6 +53,16 @@ const httpUrl = z
     }
   }, 'link must be an http(s) URL');
 
+export const regionOutlineSchema = z.object({
+  eye: vec3,
+  forward: vec3,
+  up: vec3,
+  points: z.array(z.tuple([finite, finite])).min(3).max(MAX_OUTLINE_POINTS),
+  hidden: z.array(z.string().max(200)).max(5000),
+});
+
+export const answerRegionSchema = z.object({ outlines: z.array(regionOutlineSchema).max(MAX_REGION_OUTLINES) });
+
 export const annotationSchema = z.object({
   id: z.string().min(1).max(80),
   label: z.string().min(1).max(LIMITS.maxAnnotationLabel),
@@ -100,6 +110,7 @@ export const annotationSchema = z.object({
     })
     .nullable()
     .optional(),
+  region: answerRegionSchema.nullable().optional(),
   createdAt: isoDate,
   updatedAt: isoDate,
 });
@@ -161,6 +172,7 @@ export const exportConfigSchema = z.object({
   }),
   completion: z.enum(['launch', 'open-all', 'open-all-and-annotations']),
   minActiveMinutes: z.number().int().min(0).max(MAX_MIN_ACTIVE_MINUTES).default(DEFAULT_MIN_ACTIVE_MINUTES),
+  quizAllowance: z.number().int().min(MIN_QUIZ_ALLOWANCE).max(MAX_QUIZ_ALLOWANCE).optional(),
   selectedModelIds: z.array(z.string().max(80)).max(LIMITS.maxModels),
 });
 

@@ -3,7 +3,7 @@ import { CONTENT_GLOBAL, type PackageContent, type PackageModel } from '../share
 import { shortHash, slugify } from '../shared/ids';
 import { APP_NAME, APP_VERSION } from '../shared/version';
 import { buildZip, type ZipEntry } from '../shared/zip';
-import type { Category, ExportConfig, ModelRecord } from '../shared/types';
+import { DEFAULT_QUIZ_ALLOWANCE, type Category, type ExportConfig, type ModelRecord } from '../shared/types';
 import { generateLaunchPage } from './launchPage';
 import { generateManifest12 } from './manifest';
 
@@ -152,6 +152,7 @@ export async function buildScormPackage(input: BuildInput, onProgress?: (done: n
     features: config.features,
     completion: config.completion,
     minActiveMinutes: config.minActiveMinutes,
+    quizAllowance: config.quizAllowance ?? DEFAULT_QUIZ_ALLOWANCE,
     regions: input.regions.filter((c) => usedRegionIds.has(c.id)),
     systems: input.systems.filter((c) => usedSystemIds.has(c.id)),
     models: packageModels,

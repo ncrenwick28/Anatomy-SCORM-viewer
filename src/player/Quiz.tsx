@@ -38,7 +38,11 @@ export interface QuizController {
 }
 
 /** State machine of the quiz. The 3D view is driven from the outputs (`viewAnnotations`, `selectedId`, `picking`). */
-export function useQuiz(annotations: Annotation[]): QuizController {
+/**
+ * `inRegion` tells whether a click falls in an annotation's drawn answer area (with the allowance applied);
+ * annotations without one are judged by the nearest marker.
+ */
+export function useQuiz(annotations: Annotation[], inRegion?: (a: Annotation, hit: { meshKey: string; position: [number, number, number] }) => boolean): QuizController {
   const [state, setState] = useState<QuizState>(INITIAL);
   const byId = useMemo(() => new Map(annotations.map((a) => [a.id, a])), [annotations]);
   const current = state.phase === 'asking' || state.phase === 'feedback' ? byId.get(state.ids[state.index]) ?? null : null;
@@ -62,10 +66,10 @@ export function useQuiz(annotations: Annotation[]): QuizController {
         setState((s) => ({ ...s, nudge: 'That click did not land on the model. Click directly on the structure.' }));
         return;
       }
-      const j = judgePick(current.id, annotations, hit);
+      const j = judgePick(current.id, annotations, hit, inRegion ? (a) => inRegion(a, hit) : undefined);
       record({ annotationId: current.id, outcome: j.correct ? 'correct' : 'wrong', clickedId: j.clickedId, method: 'model' });
     },
-    [state.phase, current, annotations, record],
+    [state.phase, current, annotations, record, inRegion],
   );
 
   const chooseFromList = useCallback(
