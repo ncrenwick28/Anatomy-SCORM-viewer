@@ -48,7 +48,12 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
   await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 8 });
+  // The banner and the view controls get out of the way while the pointer is down...
+  await expect(page.getByTestId('draw-banner')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Reset view' })).toBeHidden();
   await page.mouse.up();
+  // ...and come back on release.
+  await expect(page.getByRole('button', { name: 'Reset view' })).toBeVisible();
   await expect(page.locator('.toast').filter({ hasText: 'too small' })).toBeVisible();
   await expect(page.getByTestId('draw-banner')).toBeVisible();
 

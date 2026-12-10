@@ -158,3 +158,5 @@
 @media (max-width: 720px) {
   .dissect { top: auto; bottom: 64px; transform: none; width: 170px; }
 }
+/* While a loop is being drawn, hide the controls over the model so they don't cover the structure. */
+.vp:has(> .vp__draw[data-drawing]) > :not(.vp__host, .vp__draw) { visibility: hidden; }

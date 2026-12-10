@@ -325,11 +325,14 @@ export function Viewport(props: ViewportProps) {
 /**
  * Transparent layer over the model that turns a drag into a freehand loop. It takes the pointer, so the camera
  * cannot be moved while it is shown; the wheel still reaches the model so the author can zoom.
+ * While a loop is being drawn it carries `data-drawing`, which hides the menus over the model (see viewer.css and
+ * authoring.css) so they don't cover the structure; they come back when the pointer is released.
  */
 function DrawLayer({ onLoop }: { onLoop: (points: { x: number; y: number }[]) => void }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [pts, setPts] = useState<{ x: number; y: number }[]>([]);
   const drawing = useRef<{ id: number; pts: { x: number; y: number }[] } | null>(null);
+  const [active, setActive] = useState(false);
   const toLocal = (p: { x: number; y: number }) => {
     const r = svgRef.current!.getBoundingClientRect();
     return `${p.x - r.left},${p.y - r.top}`;
@@ -338,6 +341,7 @@ function DrawLayer({ onLoop }: { onLoop: (points: { x: number; y: number }[]) =>
     const d = drawing.current;
     drawing.current = null;
     setPts([]);
+    setActive(false);
     if (d && d.pts.length >= 3) onLoop(d.pts);
   };
   return (
@@ -345,6 +349,7 @@ function DrawLayer({ onLoop }: { onLoop: (points: { x: number; y: number }[]) =>
       ref={svgRef}
       className="vp__draw"
       data-testid="region-draw-layer"
+      data-drawing={active || undefined}
       aria-hidden="true"
       onPointerDown={(e) => {
         if (e.button !== 0) return;
@@ -352,6 +357,7 @@ function DrawLayer({ onLoop }: { onLoop: (points: { x: number; y: number }[]) =>
         (e.currentTarget as Element).setPointerCapture(e.pointerId);
         drawing.current = { id: e.pointerId, pts: [{ x: e.clientX, y: e.clientY }] };
         setPts(drawing.current.pts.slice());
+        setActive(true);
       }}
       onPointerMove={(e) => {
         const d = drawing.current;
@@ -364,6 +370,7 @@ function DrawLayer({ onLoop }: { onLoop: (points: { x: number; y: number }[]) =>
       onPointerCancel={() => {
         drawing.current = null;
         setPts([]);
+        setActive(false);
       }}
       onWheel={(e) => {
         // Let the author zoom while drawing: hand the wheel to the canvas underneath.
