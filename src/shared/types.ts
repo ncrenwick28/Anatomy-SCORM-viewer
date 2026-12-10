@@ -39,6 +39,18 @@ export interface LightingSettings {
   headlight: boolean;
   /** Soft studio reflections (generated locally; no HDRI download). */
   environment: boolean;
+  /**
+   * Colour adjustments of the model, each −100 … 100 with 0 unchanged (see viewer/colorGrade.ts). Optional:
+   * projects and packages made before they existed have none, which means unchanged.
+   */
+  contrast?: number;
+  /** White balance: positive is warmer, negative cooler. */
+  temperature?: number;
+  /** White balance: positive is more magenta, negative more green. */
+  tint?: number;
+  saturation?: number;
+  /** Like saturation, but boosts muted colours more than colours that are already strong. */
+  vibrance?: number;
 }
 
 export interface ViewSettings {
@@ -332,6 +344,11 @@ export const DEFAULT_LIGHTING: LightingSettings = {
   keyElevation: 40,
   headlight: true,
   environment: true,
+  contrast: 0,
+  temperature: 0,
+  tint: 0,
+  saturation: 0,
+  vibrance: 0,
 };
 
 export const DEFAULT_BACKGROUND: BackgroundSetting = { type: 'gradient', top: '#eef2f6', bottom: '#cfd8e2' };

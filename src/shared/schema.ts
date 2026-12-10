@@ -32,6 +32,11 @@ export const lightingSchema = z.object({
   keyElevation: finite.min(-90).max(90),
   headlight: z.boolean(),
   environment: z.boolean(),
+  contrast: finite.min(-100).max(100).optional(),
+  temperature: finite.min(-100).max(100).optional(),
+  tint: finite.min(-100).max(100).optional(),
+  saturation: finite.min(-100).max(100).optional(),
+  vibrance: finite.min(-100).max(100).optional(),
 });
 
 export const viewSettingsSchema = z.object({
