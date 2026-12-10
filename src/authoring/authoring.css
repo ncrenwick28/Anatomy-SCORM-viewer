@@ -298,6 +298,10 @@ code { font: 0.86em ui-monospace, SFMono-Regular, Menlo, monospace; background: 
 .align-row { display: grid; grid-template-columns: 1fr auto 96px auto; align-items: center; gap: 4px; font-size: 0.85rem; }
 .align-row .input { height: 30px; padding: 0 6px; width: 100%; }
 .align-points { display: grid; gap: 6px; }
+.align-drag { display: grid; gap: 6px; }
+.align-drag h5 { display: flex; align-items: center; gap: 6px; }
+.seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.ws-banner .seg .btn[aria-pressed='true'] { background: #fff; color: #14232e; border-color: #fff; }
 .match-dot { position: absolute; z-index: 6; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1.5px rgba(10, 20, 28, 0.8); pointer-events: none; display: grid; place-items: center; font: 700 9px/1 system-ui, sans-serif; color: #fff; }
 .match-dot--surface { background: #e8590c; }
 .match-dot--layer { background: #1c7ed6; }

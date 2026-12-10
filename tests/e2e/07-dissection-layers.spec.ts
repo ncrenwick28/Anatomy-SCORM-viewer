@@ -60,6 +60,44 @@ test('dissection layers: add a deeper layer, auto-align it, annotate it, and ste
   await page.getByRole('button', { name: 'Move X plus' }).click();
   await waitSaved(page);
   expect((await knee(page)).layers![0].transform.position[0]).not.toBeCloseTo(layer.transform.position[0], 6);
+
+  // Dragging in the view moves, turns and resizes the layer; the number fields follow.
+  const vb = (await page.locator('.av-viewer canvas').first().boundingBox())!;
+  const cx = vb.x + vb.width / 2, cy = vb.y + vb.height / 2;
+  const drag = async (dx: number, dy: number, mod?: 'Shift' | 'Alt') => {
+    if (mod) await page.keyboard.down(mod);
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    for (let i = 1; i <= 5; i++) await page.mouse.move(cx + (dx * i) / 5, cy + (dy * i) / 5);
+    await page.mouse.up();
+    if (mod) await page.keyboard.up(mod);
+  };
+  const before = (await knee(page)).layers![0].transform;
+  await page.getByTestId('align-drag').getByTestId('drag-tool-move').click();
+  await expect(page.getByTestId('drag-banner')).toBeVisible();
+  const cam = await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: { primary: () => { getCameraView: () => unknown } } }).__ANATOMY_DEBUG__.primary().getCameraView());
+  await drag(120, 0);
+  let t = (await knee(page)).layers![0].transform;
+  expect(Math.hypot(...t.position.map((v, k) => v - before.position[k]))).toBeGreaterThan(0.01);
+  expect(t.rotation).toEqual(before.rotation);
+  await expect(page.getByLabel('Position X')).toHaveValue(String(Number(t.position[0].toPrecision(6))));
+  // The camera stayed put: the drag went to the layer.
+  expect(await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: { primary: () => { getCameraView: () => unknown } } }).__ANATOMY_DEBUG__.primary().getCameraView())).toEqual(cam);
+  const moved = t;
+  await drag(80, 40, 'Shift');
+  t = (await knee(page)).layers![0].transform;
+  expect(Math.hypot(...t.rotation.map((v, k) => v - moved.rotation[k]))).toBeGreaterThan(1);
+  expect(t.scale).toBeCloseTo(moved.scale, 6);
+  const turned = t;
+  await page.getByTestId('drag-banner').getByTestId('drag-tool-scale').click();
+  await drag(0, -100);
+  t = (await knee(page)).layers![0].transform;
+  expect(t.scale).toBeGreaterThan(turned.scale * 1.2);
+  // Undo steps back one drag at a time.
+  await page.getByTestId('drag-undo').click();
+  await expect.poll(async () => (await knee(page)).layers![0].transform.scale).toBeCloseTo(turned.scale, 6);
+  await page.getByTestId('drag-done').click();
+  await expect(page.getByTestId('drag-banner')).toHaveCount(0);
   await page.getByTestId('auto-align').click();
   await expect(page.locator('.toast').filter({ hasText: /^Aligned/ }).last()).toBeVisible({ timeout: 60_000 });
   await page.getByTestId('align-ghost').uncheck();
