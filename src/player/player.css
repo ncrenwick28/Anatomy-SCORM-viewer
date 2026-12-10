@@ -166,8 +166,6 @@
 .pl-quiz__ask h2 { font-size: 1.25rem; line-height: 1.25; margin: 2px 0 6px; }
 .pl-quiz__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pl-quiz--results .pl-quiz__actions, .pl-quiz--intro .pl-quiz__actions { justify-content: center; }
-.pl-quiz__alt summary { cursor: pointer; font-size: 0.9rem; color: var(--text-muted); }
-.pl-quiz__alt ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .pl-quiz__feedback { padding: 14px; border-radius: var(--radius); border: 2px solid; display: flex; flex-direction: column; gap: 10px; animation: pl-pop 0.25s ease-out; }
 .pl-quiz__feedback h2 { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; }
 .pl-quiz__feedback h2 svg { width: 24px; height: 24px; }

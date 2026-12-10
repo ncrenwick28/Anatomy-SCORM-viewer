@@ -223,11 +223,12 @@ test.describe.serial('SCORM package: build in the authoring app, then test the e
         if (pt?.landsOnIt) {
           await page.mouse.click(pt.x, pt.y);
           modelCorrect++;
+          outcomes.push('correct');
         } else {
-          await page.getByText(/Can.t click the model/).click();
-          await page.getByRole('button', { name: q, exact: true }).click();
+          // No point on it can be clicked from this view (students answer only by clicking the model).
+          await page.getByRole('button', { name: 'Skip' }).click();
+          outcomes.push('skipped');
         }
-        outcomes.push('correct');
       }
       const fb = page.getByTestId('quiz-feedback');
       await expect(fb).toBeVisible();
@@ -238,29 +239,36 @@ test.describe.serial('SCORM package: build in the authoring app, then test the e
     }
     expect(modelCorrect, 'at least one correct answer was given by clicking the model').toBeGreaterThan(0);
     await expect(page.getByTestId('quiz-results')).toBeVisible();
-    await expect(page.getByTestId('quiz-score')).toContainText('5 / 7');
+    const nCorrect = outcomes.filter((o) => o === 'correct').length;
+    const nMissed = 7 - nCorrect;
+    await expect(page.getByTestId('quiz-score')).toContainText(`${nCorrect} / 7`);
     await axe('quiz results');
-    await expect(page.getByTestId('quiz-score')).toContainText('71%');
+    await expect(page.getByTestId('quiz-score')).toContainText(`${Math.round((nCorrect / 7) * 100)}%`);
     await expect(page.locator('[data-testid=quiz-recap] li')).toHaveCount(7);
-    await expect(page.locator('[data-testid=quiz-recap] li[data-outcome=correct]')).toHaveCount(5);
+    await expect(page.locator('[data-testid=quiz-recap] li[data-outcome=correct]')).toHaveCount(nCorrect);
     await expect(page.locator('[data-testid=quiz-recap] li[data-outcome=wrong]')).toHaveCount(1);
-    await expect(page.locator('[data-testid=quiz-recap] li[data-outcome=skipped]')).toHaveCount(1);
-    await page.getByRole('button', { name: /Wrong or skipped \(2\)/ }).click();
-    await expect(page.locator('[data-testid=quiz-recap] li')).toHaveCount(2);
+    await expect(page.locator('[data-testid=quiz-recap] li[data-outcome=skipped]')).toHaveCount(nMissed - 1);
+    await page.getByRole('button', { name: new RegExp(`Wrong or skipped \\(${nMissed}\\)`) }).click();
+    await expect(page.locator('[data-testid=quiz-recap] li')).toHaveCount(nMissed);
     await page.locator('[data-testid=quiz-recap] .pl-quiz__itembtn').first().click(); // shows the structure on the model
     await expect(page.getByTestId('quiz-review-detail')).toBeVisible();
     await expect.poll(async () => (await debugState(page)).markers.length).toBe(1);
     // Retry only the missed ones
     await page.getByTestId('quiz-retry-missed').click();
-    await expect(page.getByTestId('quiz')).toContainText('Question 1 of 2');
-    for (let i = 0; i < 2; i++) {
+    await expect(page.getByTestId('quiz')).toContainText(`Question 1 of ${nMissed}`);
+    let retryCorrect = 0;
+    for (let i = 0; i < nMissed; i++) {
       const q = (await page.getByTestId('quiz-question').innerText()).replace(/^Click on the /, '');
-      await page.getByText(/Can.t click the model/).click();
-      await page.getByRole('button', { name: q, exact: true }).click();
+      await page.getByRole('button', { name: 'Reset view' }).click();
+      const pt = await structurePoint(page, q);
+      if (pt?.landsOnIt) {
+        await page.mouse.click(pt.x, pt.y);
+        retryCorrect++;
+      } else await page.getByRole('button', { name: 'Skip' }).click();
       await page.getByTestId('quiz-next').click();
     }
-    await expect(page.getByTestId('quiz-score')).toContainText('2 / 2');
-    await expect(page.getByTestId('quiz-results')).toContainText('Perfect score');
+    await expect(page.getByTestId('quiz-score')).toContainText(`${retryCorrect} / ${nMissed}`);
+    if (retryCorrect === nMissed) await expect(page.getByTestId('quiz-results')).toContainText('Perfect score');
     await page.getByRole('tab', { name: /Annotations/ }).click(); // the normal markers come back
     await expect.poll(async () => (await debugState(page)).markers.length).toBeGreaterThan(1);
     // Structure list: isolate a structure and hide another
@@ -376,8 +384,7 @@ test.describe.serial('SCORM package: build in the authoring app, then test the e
     const before = await viewedNow();
     await sco.getByRole('tab', { name: /Quiz/ }).click();
     await sco.getByTestId('quiz-start').click();
-    await sco.getByText(/Can.t click the model/).click();
-    await sco.locator('.pl-quiz__alt button').first().click();
+    await sco.getByRole('button', { name: 'Skip' }).click();
     await expect(sco.getByTestId('quiz-feedback')).toBeVisible();
     await page.waitForTimeout(1200);
     expect(await viewedNow()).toBe(before);

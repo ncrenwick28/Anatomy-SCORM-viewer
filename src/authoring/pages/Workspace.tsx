@@ -592,8 +592,8 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                       const quizView = viewerRef.current?.getCameraView();
                       if (!quizView) return;
                       history.commit(patchAnnotation(model.annotations, selected.id, { quizView }), `${selected.id}:quizView`);
-                      toast.ok('Quiz view set to the current view.');
-                      setAnnounce('Quiz view set to the current view.');
+                      toast.ok('Student view set to the current view.');
+                      setAnnounce('Student view set to the current view.');
                     }}
                     onShowQuizView={() => {
                       const v = viewerRef.current;

@@ -238,18 +238,18 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
       </div>
 
       <div className="ann-edit__position" data-testid="quiz-view">
-        <h4>Quiz view</h4>
+        <h4>Student view</h4>
         <p className="hint" data-testid="quiz-view-status">
           {a.quizView
-            ? 'Students see this structure from a saved view (fixed while its quiz question is open, once an answer area is drawn). It was saved when the annotation was added; arrange the model and use “Set to current view” to change it.'
+            ? 'Students see this structure from a saved view: when they choose it in the Annotations tab, and in the quiz (fixed while its question is open, once an answer area is drawn). It was saved when the annotation was added; arrange the model and use “Set to current view” to change it.'
             : a.region?.outlines.length
-              ? 'Students see this structure from the view its answer area was drawn in. Arrange the model and use “Set to current view” to choose a different view.'
-              : 'No quiz view saved. Arrange the model and use “Set to current view” to choose the view students see this structure from.'}
+              ? 'Students see this structure (in the Annotations tab and the quiz) from the view its answer area was drawn in. Arrange the model and use “Set to current view” to choose a different view.'
+              : 'No view saved, so students choosing this annotation see the model turned towards the marker. Arrange the model and use “Set to current view” to choose the view students see this structure from, in the Annotations tab and the quiz.'}
         </p>
         <div className="btn-row">
           <button type="button" className="btn btn--sm" onClick={onSetQuizView} data-testid="quiz-view-set"><Camera /> Set to current view</button>
           {(!!a.quizView || !!a.region?.outlines.length) && (
-            <button type="button" className="btn btn--sm btn--ghost" onClick={onShowQuizView} data-testid="quiz-view-show"><Eye /> Show quiz view</button>
+            <button type="button" className="btn btn--sm btn--ghost" onClick={onShowQuizView} data-testid="quiz-view-show"><Eye /> Show student view</button>
           )}
         </div>
       </div>

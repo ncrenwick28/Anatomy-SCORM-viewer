@@ -64,7 +64,7 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
   await waitSaved(page);
   expect((await annotation(page, 'Quiz view test')).quizView!.position).toEqual(chosen.position);
 
-  // "Show quiz view" moves the camera there.
+  // "Show student view" moves the camera there.
   await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(-90, 0));
   await page.getByTestId('quiz-view-show').click();
   await expect.poll(async () => close(dir(await camera(page)), dir(chosen))).toBe(true);
@@ -73,6 +73,10 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
   await page.getByTestId('student-preview').click();
   await page.getByRole('tab', { name: /Quiz/ }).click();
   await page.getByTestId('quiz-start').click();
+  // Students answer by clicking the model: no "centre of the view" button or list of answers to pick from.
+  await expect(page.getByTestId('quiz-question')).toBeVisible();
+  await expect(page.getByRole('button', { name: /centre of the view/ })).toHaveCount(0);
+  await expect(page.getByText(/choose from a list/i)).toHaveCount(0);
   let seen = false;
   for (let i = 0; i < 30 && !(await page.getByTestId('quiz-results').isVisible()); i++) {
     const q = (await page.getByTestId('quiz-question').innerText()).replace(/^Click on the /, '');
@@ -85,4 +89,11 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
     await page.getByTestId('quiz-next').click();
   }
   expect(seen).toBe(true);
+
+  // Annotations tab: choosing the annotation turns the camera to the same saved view.
+  await page.getByRole('tab', { name: /Annotations/ }).click();
+  await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(120, -20));
+  await expect.poll(async () => close(dir(await camera(page)), dir(chosen))).toBe(false);
+  await page.locator('.ann-item', { hasText: 'Quiz view test' }).click();
+  await expect.poll(async () => close(dir(await camera(page)), dir(chosen))).toBe(true);
 });
