@@ -8,6 +8,7 @@ import { insideWithAllowance, outlineSize, projectToOutline, simplifyOutline, ty
 import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, CameraView, LayerTransform, LightingSettings, RegionOutline, Vec3 } from '../shared/types';
 import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING, SURFACE_LAYER_ID } from '../shared/types';
 import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, frameBox } from './framing';
+import { applyGradeToModel, createGradeUniforms, gradeOf, updateGradeUniforms } from './colorGrade';
 import { disposeModel, loadModelSource } from './loader';
 import { RegionFill } from './regionFill';
 import { MarkerLayer, type DisplayMarker } from './MarkerLayer';
@@ -75,6 +76,7 @@ export class ViewerCore {
   private initialView: CameraView | null = null;
   private defaultView: CameraView | null = null;
   private lighting: LightingSettings = { ...DEFAULT_LIGHTING };
+  private readonly grade = createGradeUniforms();
   private background: BackgroundSetting = { ...DEFAULT_BACKGROUND };
 
   private hiddenKeys = new Set<string>();
@@ -202,6 +204,7 @@ export class ViewerCore {
       disposeModel(result.root);
       throw new DOMException('Viewer disposed', 'AbortError');
     }
+    applyGradeToModel(result.root, this.grade);
     const holder = new THREE.Group();
     holder.name = `layer:${SURFACE_LAYER_ID}`;
     holder.add(result.root);
@@ -285,6 +288,7 @@ export class ViewerCore {
       throw new DOMException(this.disposed ? 'Viewer disposed' : 'Surface model unloaded', 'AbortError');
     }
     this.removeLayer(id);
+    applyGradeToModel(result.root, this.grade);
     const holder = new THREE.Group();
     holder.name = `layer:${id}`;
     holder.visible = false;
@@ -669,6 +673,7 @@ export class ViewerCore {
   setLighting(l: LightingSettings): void {
     this.lighting = { ...l };
     this.renderer.toneMappingExposure = l.exposure;
+    updateGradeUniforms(this.grade, gradeOf(l));
     this.hemi.intensity = l.ambient;
     this.key.intensity = l.key;
     if (l.environment && !this.envTexture) {

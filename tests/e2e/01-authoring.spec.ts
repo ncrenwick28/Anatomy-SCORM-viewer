@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { card, debugState, findSurfacePoint, gotoApp, importFiles, openModel, waitSaved, writeFixtures } from './helpers';
 
-type Studio = { models: { id: string; title: string; regionIds: string[]; systemIds: string[]; thumbnailAssetId: string | null; view: { camera: { position: number[]; target: number[] } | null; background: unknown; lighting: { exposure: number } }; annotations: { id: string; label: string; description: string; category: string; link: { url: string } | null; anchor: { meshKey: string; position: number[]; normal: number[] } }[] }[] };
+type Studio = { models: { id: string; title: string; regionIds: string[]; systemIds: string[]; thumbnailAssetId: string | null; view: { camera: { position: number[]; target: number[] } | null; background: unknown; lighting: { exposure: number; temperature?: number } }; annotations: { id: string; label: string; description: string; category: string; link: { url: string } | null; anchor: { meshKey: string; position: number[]; normal: number[] } }[] }[] };
 const studio = (page: Page) => page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: { studio: () => unknown } }).__ANATOMY_DEBUG__.studio() as never) as Promise<Studio>;
 const model = async (page: Page, title: string) => (await studio(page)).models.find((m) => m.title === title)!;
 
@@ -177,14 +177,18 @@ test.describe.serial('authoring journey', () => {
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await page.getByTestId('tab-appearance').click();
     await page.getByRole('button', { name: 'Slate' }).click();
-    await page.getByLabel('Brightness').fill('1.4');
+    await page.locator('#adjust-slider').fill('0.5'); // exposure, in stops
+    await page.getByTestId('adjust-temperature').click();
+    await page.locator('#adjust-slider').fill('40');
+    await expect(page.getByTestId('adjust-temperature').locator('.adjust__dot')).toBeVisible();
     await page.getByTestId('save-view').click();
     await expect(page.getByText(/Default view saved and thumbnail updated/)).toBeVisible({ timeout: 30_000 });
     await waitSaved(page);
     const m = await model(page, 'Femur test model');
     expect(m.view.camera).toBeTruthy();
     expect(m.thumbnailAssetId).not.toBe(beforeThumb);
-    expect(m.view.lighting.exposure).toBeCloseTo(1.4, 2);
+    expect(m.view.lighting.exposure).toBeCloseTo(Math.SQRT2, 2);
+    expect(m.view.lighting.temperature).toBe(40);
     const cam = (await debugState(page)).camera;
     expect(cam.position).toEqual(m.view.camera!.position);
     // Reset view returns to the saved view after moving away
@@ -205,7 +209,9 @@ test.describe.serial('authoring journey', () => {
     await expect.poll(async () => Object.keys((await debugState(page)).markerStates).length).toBe(2);
     // Appearance persisted: the saved lighting is applied to the viewer
     await page.getByTestId('tab-appearance').click();
-    await expect(page.getByLabel('Brightness')).toHaveValue('1.4');
+    await expect(page.locator('#adjust-slider')).toHaveValue('0.5');
+    await page.getByTestId('adjust-temperature').click();
+    await expect(page.locator('#adjust-slider')).toHaveValue('40');
     // The library and the thumbnail asset persisted too
     await page.getByRole('button', { name: 'Library' }).first().click();
     await expect(card(page, 'Femur test model')).toBeVisible();
