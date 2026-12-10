@@ -1250,8 +1250,14 @@ export class ViewerCore {
     if (!root || !this.region) return;
     root.updateWorldMatrix(true, true);
     if (this.regionStyle === 'fill') {
-      const outlines = this.region.outlines.map((outline) => ({ outline, basis: this.outlineBasis(outline), meshes: this.outlineMeshes(outline) }));
-      this.regionFill = new RegionFill(this.renderer, outlines, [...this.meshKeyOf.keys()], { center: this.boundsCenter, radius: this.radius });
+      (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
+      this.raycaster.near = 0;
+      this.raycaster.far = Infinity;
+      const outlines = this.region.outlines.map((outline) => {
+        const basis = this.outlineBasis(outline);
+        return { outline, basis, depth: this.outlineDepth(outline, basis) };
+      });
+      this.regionFill = new RegionFill(outlines);
       this.scene.add(this.regionFill.group);
       this.markDirty();
       return;
@@ -1322,6 +1328,26 @@ export class ViewerCore {
       }
     if (depths.length) return depths.sort((a, c) => a - c)[depths.length >> 1];
     return Math.max(this.boundsCenter.clone().sub(b.eye).dot(b.forward), this.radius * 0.1);
+  }
+
+  /**
+   * Whether the camera looks at the model the way the answer area's outlines were drawn (all of an area's
+   * outlines share one view): same direction and roll. The flat outline overlay only lines up with the model
+   * from there, so it is hidden as soon as the model is turned (zooming and panning keep it).
+   */
+  private inOutlineView(): boolean {
+    const o = this.region?.outlines[0];
+    if (!o || !this.root) return false;
+    const b = this.outlineBasis(o);
+    const fwd = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 2).normalize().negate();
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+    const cosTol = Math.cos(rad(0.3));
+    return fwd.dot(b.forward) >= cosTol && up.dot(b.up) >= cosTol;
+  }
+
+  /** True while the answer-area outline overlay is shown (for tests). */
+  regionOverlayVisible(): boolean {
+    return !!this.regionGroup?.visible && this.regionGroup.children.length > 0;
   }
 
   /** Number of drawn line segments of the answer-area overlay (for tests). */
@@ -1497,6 +1523,7 @@ export class ViewerCore {
     if (moved || this.dirty) {
       this.updateKeyLight();
       this.camera.updateMatrixWorld();
+      if (this.regionGroup) this.regionGroup.visible = this.inOutlineView();
       if (this.occlusionDirty && now - this.lastOcclusion > 70) this.updateOcclusionNow(now);
       this.renderer.render(this.scene, this.camera);
       this.updateMarkers();

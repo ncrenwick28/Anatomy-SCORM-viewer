@@ -285,6 +285,14 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     setAnnounce('Annotation deleted. Use Undo to restore it.');
   };
 
+  /** Moves to the view an annotation's answer area was drawn in (where its outline shows). False without one. */
+  const showDrawingView = (id: string): boolean => {
+    const o = annotations.find((a) => a.id === id)?.region?.outlines[0];
+    if (!o || !viewerRef.current) return false;
+    viewerRef.current.showOutlineView(o, true);
+    return true;
+  };
+
   const select = (id: string | null, fromList = false) => {
     setSelectedId(id);
     if (mode === 'move' || (mode === 'draw' && draw?.id !== id)) {
@@ -299,7 +307,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
         pendingFocus.current = id;
         setMatch(null);
         setActiveLayer(layer);
-      } else if (fromList) viewerRef.current?.ensureMarkerVisible(id);
+      } else if (!showDrawingView(id) && fromList) viewerRef.current?.ensureMarkerVisible(id);
     }
   };
 
@@ -445,7 +453,11 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                 setStructureChanged(false);
                 const focus = pendingFocus.current;
                 pendingFocus.current = null;
-                if (focus) setTimeout(() => v.ensureMarkerVisible(focus), 60);
+                if (focus) setTimeout(() => {
+                  const o = annotations.find((a) => a.id === focus)?.region?.outlines[0];
+                  if (o) v.showOutlineView(o, true);
+                  else v.ensureMarkerVisible(focus);
+                }, 60);
               }}
               onDrawLoop={mode === 'draw' && draw && !draw.moveView ? onDrawLoop : null}
               viewerRef={viewerRef}

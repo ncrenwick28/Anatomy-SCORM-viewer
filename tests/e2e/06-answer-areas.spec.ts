@@ -248,4 +248,18 @@ test('quiz answer areas: a loop drawn partly off the model is shown whole, as dr
   if (process.env.SNAP_SHOT) await page.locator('.ws-stage').screenshot({ path: process.env.SNAP_SHOT });
   // One segment per side of the drawn loop, including the closing one: no gaps where the pen left the model.
   expect(segments).toBe(points);
+
+  // The outline is a flat overlay of the drawing view: it disappears as soon as the model is turned...
+  type V = { regionOverlayVisible: () => boolean; rotateBy: (a: number, p: number) => void };
+  const viewer = `(window.__ANATOMY_DEBUG__.primary())`;
+  const visible = () => page.evaluate((v) => (eval(v) as V).regionOverlayVisible(), viewer);
+  await expect.poll(visible).toBe(true);
+  await page.evaluate((v) => (eval(v) as V).rotateBy(20, 0), viewer);
+  await expect.poll(visible).toBe(false);
+  await page.getByTestId('annotation-label').fill('Off-edge area');
+  await waitSaved(page);
+  // ...and selecting the annotation goes back to the view it was drawn in, where it shows again.
+  await page.locator('.ws-ann-list button.ann-item').first().click();
+  await page.locator('.ws-ann-list button.ann-item', { hasText: 'Off-edge area' }).click();
+  await expect.poll(visible).toBe(true);
 });
