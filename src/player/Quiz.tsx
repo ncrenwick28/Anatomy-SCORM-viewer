@@ -29,7 +29,6 @@ export interface QuizController {
   picking: boolean;
   start: (count?: number, only?: string[]) => void;
   pick: (hit: { meshKey: string; position: [number, number, number] } | null) => void;
-  chooseFromList: (id: string) => void;
   skip: () => void;
   next: () => void;
   review: (id: string | null) => void;
@@ -75,15 +74,6 @@ export function useQuiz(annotations: Annotation[], inRegion?: (a: Annotation, hi
     [state.phase, current, annotations, record, inRegion],
   );
 
-  const chooseFromList = useCallback(
-    (id: string) => {
-      if (state.phase !== 'asking' || !current) return;
-      const ok = id === current.id;
-      record({ annotationId: current.id, outcome: ok ? 'correct' : 'wrong', clickedId: ok ? null : id, method: 'list' });
-    },
-    [state.phase, current, record],
-  );
-
   const skip = useCallback(() => {
     if (state.phase !== 'asking' || !current) return;
     record({ annotationId: current.id, outcome: 'skipped', clickedId: null, method: 'skipped' });
@@ -108,7 +98,6 @@ export function useQuiz(annotations: Annotation[], inRegion?: (a: Annotation, hi
     picking: state.phase === 'asking',
     start,
     pick,
-    chooseFromList,
     skip,
     next,
     review,
@@ -120,7 +109,6 @@ export function useQuiz(annotations: Annotation[], inRegion?: (a: Annotation, hi
 interface PanelProps {
   quiz: QuizController;
   annotations: Annotation[];
-  onCentrePick: () => void;
   /** Show where an annotation is (turn the camera to it). */
   onShowOnModel: (id: string) => void;
 }
@@ -128,7 +116,7 @@ interface PanelProps {
 const outcomeText: Record<QuizAnswer['outcome'], string> = { correct: 'Correct', wrong: 'Incorrect', skipped: 'Skipped' };
 const OutcomeIcon = ({ o }: { o: QuizAnswer['outcome'] }) => (o === 'correct' ? <Check aria-hidden="true" /> : o === 'wrong' ? <X aria-hidden="true" /> : <MinusCircle aria-hidden="true" />);
 
-export function QuizPanel({ quiz, annotations, onCentrePick, onShowOnModel }: PanelProps) {
+export function QuizPanel({ quiz, annotations, onShowOnModel }: PanelProps) {
   const { state } = quiz;
   const byId = useMemo(() => new Map(annotations.map((a) => [a.id, a])), [annotations]);
   const label = (id: string | null) => (id ? byId.get(id)?.label ?? 'a structure' : null);
@@ -175,22 +163,8 @@ export function QuizPanel({ quiz, annotations, onCentrePick, onShowOnModel }: Pa
           <p className="hint">{q.region?.outlines.length ? 'The model is shown from a fixed view for this question. Click the structure.' : 'Rotate and zoom the model if you need to, then click the structure.'} You have one try for each question.</p>
           {state.nudge && <p className="callout callout--warn" role="status">{state.nudge}</p>}
           <div className="pl-quiz__actions">
-            <button type="button" className="btn" onClick={onCentrePick} title="Choose whatever is in the middle of the view – useful with a keyboard">
-              <Crosshair /> Choose the centre of the view
-            </button>
             <button type="button" className="btn" onClick={quiz.skip}><SkipForward /> Skip</button>
           </div>
-          <details className="pl-quiz__alt">
-            <summary>Can’t click the model? Choose from a list instead</summary>
-            <ul>
-              {annotations
-                .slice()
-                .sort((a, b) => a.label.localeCompare(b.label))
-                .map((a) => (
-                  <li key={a.id}><button type="button" className="btn btn--sm" onClick={() => quiz.chooseFromList(a.id)}>{a.label}</button></li>
-                ))}
-            </ul>
-          </details>
         </>
       )}
 

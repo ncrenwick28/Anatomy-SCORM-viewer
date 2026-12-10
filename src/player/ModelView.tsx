@@ -154,20 +154,35 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
     const t = setTimeout(() => viewerRef.current?.ensureMarkerVisible(quizShownId), 60);
     return () => clearTimeout(t);
   }, [quizShownId, quizPhase]);
-  const showOnModel = useCallback(
-    (id: string) => {
-      // A structure is shown from its quiz view (saved when it was added, or the view its answer area was drawn in).
+  /**
+   * Turns the camera to an annotation's saved view: the view saved when it was added (or later set in the editor),
+   * else the view its answer area was drawn in. False when it has neither (annotations from before views were saved).
+   */
+  const goToSavedView = useCallback(
+    (id: string, v: ViewerCore | null = viewerRef.current): boolean => {
       const a = annotations.find((x) => x.id === id);
-      const outline = a ? quizOutline(a) : null;
-      const view = a?.quizView;
-      setTimeout(() => {
-        const v = viewerRef.current;
-        if (outline) v?.showOutlineView(outline, true);
-        else if (view) v?.applyView(view, { animate: true, preserveFraming: true });
-        else v?.focusAnnotation(id, true);
-      }, 80);
+      if (!a || !v) return false;
+      if (a.quizView) {
+        v.applyView(a.quizView, { animate: true, preserveFraming: true });
+        return true;
+      }
+      const outline = quizOutline(a);
+      if (outline) {
+        v.showOutlineView(outline, true);
+        return true;
+      }
+      return false;
     },
     [annotations],
+  );
+  const showOnModel = useCallback(
+    (id: string) => {
+      // A structure is shown from its saved view (saved when it was added, or the view its answer area was drawn in).
+      setTimeout(() => {
+        if (!goToSavedView(id)) viewerRef.current?.focusAnnotation(id, true);
+      }, 80);
+    },
+    [goToSavedView],
   );
 
   // While a question about a structure with a drawn answer area is open, the model is fixed in the structure's quiz
@@ -206,10 +221,10 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
       if (id && layer && layer !== viewerRef.current?.getActiveLayer()) {
         pendingFocus.current = id;
         setActiveLayer(layer);
-      } else if (id && fromList) viewerRef.current?.ensureMarkerVisible(id);
+      } else if (id && fromList && !goToSavedView(id)) viewerRef.current?.ensureMarkerVisible(id);
       if (id) requestAnimationFrame(() => detailWrapRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
     },
-    [annotations],
+    [annotations, goToSavedView],
   );
 
   const selectedIdx = selectedId ? annotations.findIndex((a) => a.id === selectedId) : -1;
@@ -302,7 +317,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
             setTick((t) => t + 1);
             const focus = pendingFocus.current;
             pendingFocus.current = null;
-            if (focus) setTimeout(() => v.ensureMarkerVisible(focus), 60);
+            if (focus) setTimeout(() => goToSavedView(focus, v) || v.ensureMarkerVisible(focus), 60);
           }}
           onMarkerClick={(id) => !quizOn && select(id)}
           onBackgroundClick={() => undefined}
@@ -359,7 +374,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
                       onPrev={annotations.length > 1 ? () => prevNext(-1) : undefined}
                       onNext={annotations.length > 1 ? () => prevNext(1) : undefined}
                       onClose={() => setSelectedId(null)}
-                      onFocusOnModel={() => viewerRef.current?.focusAnnotation(selected.id, true)}
+                      onFocusOnModel={() => goToSavedView(selected.id) || viewerRef.current?.focusAnnotation(selected.id, true)}
                       onShowStructure={() => viewerRef.current?.showAllStructures()}
                       actions={
                         f.annotationList ? (
@@ -378,7 +393,7 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
 
             {quizAvailable && (
               <Tabs.Content value="quiz" className="pl-tabpanel">
-                <QuizPanel quiz={quiz} annotations={quizPool} onCentrePick={() => { const a = viewerRef.current?.pickAtCentre(); quiz.pick(a ? { meshKey: a.meshKey, position: a.position } : null); }} onShowOnModel={showOnModel} />
+                <QuizPanel quiz={quiz} annotations={quizPool} onShowOnModel={showOnModel} />
               </Tabs.Content>
             )}
 
