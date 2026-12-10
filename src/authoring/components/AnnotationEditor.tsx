@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { BookOpen, ListX, Crosshair, Eraser, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { BookOpen, Camera, ListX, Crosshair, Eraser, Eye, ImageOff, Lasso, Link2, Link2Off, Loader2, Move, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { CONFIDENT, categoryForKind, labelFor, type AnatomyEntry, type Suggestion } from '../../shared/anatomy/names';
 import { LIMITS, MAX_REGION_OUTLINES, type AnatomyStructureRef, type Annotation } from '../../shared/types';
 import { sanitiseUrl } from '../../shared/richtext';
@@ -33,11 +33,15 @@ interface Props {
   drawing: boolean;
   /** Start drawing the answer area; `add` keeps the existing areas and adds another, drawn in the same view. */
   onDrawRegion: (add: boolean) => void;
+  /** Saves the current camera as the view the quiz shows this structure from. */
+  onSetQuizView: () => void;
+  /** Moves the camera to the structure's quiz view. */
+  onShowQuizView: () => void;
   labelRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 /** Edit form plus a live preview of what students will read. */
-export function AnnotationEditor({ modelId, annotation: a, index, categories, state, moving, onChange, onDelete, onToggleMove, onMoveToCentre, onFocusOnModel, drawing, onDrawRegion, labelRef }: Props) {
+export function AnnotationEditor({ modelId, annotation: a, index, categories, state, moving, onChange, onDelete, onToggleMove, onMoveToCentre, onFocusOnModel, drawing, onDrawRegion, onSetQuizView, onShowQuizView, labelRef }: Props) {
   const uid = useId();
   const [linkUrl, setLinkUrl] = useState(a.link?.url ?? '');
   const [linkTitle, setLinkTitle] = useState(a.link?.title ?? '');
@@ -215,7 +219,7 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
         <h4>Quiz answer area</h4>
         {a.region?.outlines.length ? (
           <p className="hint" data-testid="answer-area-status">
-            Drawn: {a.region.outlines.length === 1 ? '1 area' : `${a.region.outlines.length} areas`} (shown in blue on the model). In the quiz, students see the model fixed in the view you drew from, and a click inside any area counts as correct, adjusted by the allowance in the export settings. Use “Add another area” for a structure that appears more than once, such as left and right.
+            Drawn: {a.region.outlines.length === 1 ? '1 area' : `${a.region.outlines.length} areas`} (shown in blue on the model). In the quiz, students see the model fixed in the quiz view below, and a click inside any area counts as correct, adjusted by the allowance in the export settings. Use “Add another area” for a structure that appears more than once, such as left and right.
           </p>
         ) : (
           <p className="hint" data-testid="answer-area-status">
@@ -229,6 +233,23 @@ export function AnnotationEditor({ modelId, annotation: a, index, categories, st
               <button type="button" className="btn btn--sm" disabled={a.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => onDrawRegion(true)} title="Draw around another part that also counts as this structure, e.g. the other side. It is drawn in the same view as the first area." data-testid="region-add"><Plus /> Add another area</button>
               <button type="button" className="btn btn--sm btn--ghost" onClick={() => onChange({ region: null }, `${a.id}:region`)} data-testid="region-clear"><Eraser /> Remove</button>
             </>
+          )}
+        </div>
+      </div>
+
+      <div className="ann-edit__position" data-testid="quiz-view">
+        <h4>Quiz view</h4>
+        <p className="hint" data-testid="quiz-view-status">
+          {a.quizView
+            ? 'Students see this structure from a saved view (fixed while its quiz question is open, once an answer area is drawn). It was saved when the annotation was added; arrange the model and use “Set to current view” to change it.'
+            : a.region?.outlines.length
+              ? 'Students see this structure from the view its answer area was drawn in. Arrange the model and use “Set to current view” to choose a different view.'
+              : 'No quiz view saved. Arrange the model and use “Set to current view” to choose the view students see this structure from.'}
+        </p>
+        <div className="btn-row">
+          <button type="button" className="btn btn--sm" onClick={onSetQuizView} data-testid="quiz-view-set"><Camera /> Set to current view</button>
+          {(!!a.quizView || !!a.region?.outlines.length) && (
+            <button type="button" className="btn btn--sm btn--ghost" onClick={onShowQuizView} data-testid="quiz-view-show"><Eye /> Show quiz view</button>
           )}
         </div>
       </div>

@@ -113,6 +113,7 @@ export const annotationSchema = z.object({
     .nullable()
     .optional(),
   region: answerRegionSchema.nullable().optional(),
+  quizView: cameraViewSchema.nullable().optional(),
   layerId: z.string().max(80).nullable().optional(),
   createdAt: isoDate,
   updatedAt: isoDate,

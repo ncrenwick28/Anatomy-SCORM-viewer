@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import * as Tabs from '@radix-ui/react-tabs';
 import { ArrowLeft, Eye, EyeOff, MapPin, Info, Layers, GraduationCap, Maximize2, Minimize2 } from 'lucide-react';
 import type { PackageContent, PackageModel } from '../shared/content';
-import { annotationLayer, DEFAULT_QUIZ_ALLOWANCE, DEFAULT_SURFACE_LAYER_NAME, SURFACE_LAYER_ID, type Annotation } from '../shared/types';
+import { annotationLayer, DEFAULT_QUIZ_ALLOWANCE, quizOutline, DEFAULT_SURFACE_LAYER_NAME, SURFACE_LAYER_ID, type Annotation } from '../shared/types';
 import { DissectionSlider } from '../ui/DissectionSlider';
 import { AnnotationDetail, AnnotationList } from '../ui/AnnotationPanel';
 import { AssetResolverContext } from '../ui/Assets';
@@ -156,17 +156,25 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
   }, [quizShownId, quizPhase]);
   const showOnModel = useCallback(
     (id: string) => {
-      // A structure with a drawn answer area is shown from the view the area was drawn in.
-      const outline = annotations.find((a) => a.id === id)?.region?.outlines[0];
-      setTimeout(() => (outline ? viewerRef.current?.showOutlineView(outline, true) : viewerRef.current?.focusAnnotation(id, true)), 80);
+      // A structure is shown from its quiz view (saved when it was added, or the view its answer area was drawn in).
+      const a = annotations.find((x) => x.id === id);
+      const outline = a ? quizOutline(a) : null;
+      const view = a?.quizView;
+      setTimeout(() => {
+        const v = viewerRef.current;
+        if (outline) v?.showOutlineView(outline, true);
+        else if (view) v?.applyView(view, { animate: true, preserveFraming: true });
+        else v?.focusAnnotation(id, true);
+      }, 80);
     },
     [annotations],
   );
 
-  // While a question about a structure with a drawn answer area is open, the model is fixed in the view the area
-  // was drawn in (with the structures that were hidden then hidden again), so the learner cannot rotate it.
-  // (The question's layer must be showing first.)
-  const lockOutline = quizOn && (quizPhase === 'asking' || quizPhase === 'feedback') && quiz.current && annotationLayer(quiz.current) === shownLayer ? quiz.current.region?.outlines[0] ?? null : null;
+  // While a question about a structure with a drawn answer area is open, the model is fixed in the structure's quiz
+  // view (with the structures that were hidden when the area was drawn hidden again), so the learner cannot rotate
+  // it. (The question's layer must be showing first.)
+  const lockAnnotation = quizOn && (quizPhase === 'asking' || quizPhase === 'feedback') && quiz.current && annotationLayer(quiz.current) === shownLayer ? quiz.current : null;
+  const lockOutline = useMemo(() => (lockAnnotation ? quizOutline(lockAnnotation) : null), [lockAnnotation?.region, lockAnnotation?.quizView]);
   const savedVisibility = useRef<{ hidden: string[]; isolated: string | null; layer: string } | null>(null);
   useEffect(() => {
     const v = viewerRef.current;
