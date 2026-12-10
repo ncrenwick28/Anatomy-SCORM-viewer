@@ -20,6 +20,10 @@
 }
 .av-viewer canvas:active { cursor: grabbing; }
 .av-viewer--picking canvas { cursor: crosshair; }
+.av-viewer--layer-drag[data-layer-tool='move'] canvas { cursor: move; }
+.av-viewer--layer-drag[data-layer-tool='rotate'] canvas { cursor: grab; }
+.av-viewer--layer-drag[data-layer-tool='rotate'].av-viewer--layer-dragging canvas { cursor: grabbing; }
+.av-viewer--layer-drag[data-layer-tool='scale'] canvas { cursor: ns-resize; }
 .av-viewer--locked canvas, .av-viewer--locked canvas:active { cursor: default; }
 .av-viewer--locked.av-viewer--picking canvas { cursor: crosshair; }
 .av-viewer canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--av-accent), inset 0 0 0 5px #fff; }

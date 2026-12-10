@@ -1,4 +1,4 @@
-import type { Annotation, CameraView, ModelStats, Vec3 } from '../shared/types';
+import type { Annotation, CameraView, LayerTransform, ModelStats, Vec3 } from '../shared/types';
 import type { StructureNode } from './meshKeys';
 
 /**
@@ -60,6 +60,8 @@ export interface ViewerEvents {
   cameraMoved: undefined;
   visibility: { hiddenKeys: string[]; isolatedKey: string | null };
   contextLost: undefined;
+  /** A layer moved, turned or resized by dragging (see ViewerCore.setLayerDrag); `done` once the button is released. */
+  layerDrag: { id: string; transform: LayerTransform; done: boolean };
 }
 
 export type { CameraView };

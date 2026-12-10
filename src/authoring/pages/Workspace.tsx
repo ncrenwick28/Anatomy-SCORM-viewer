@@ -5,7 +5,7 @@ import { buildPreviewContent } from '../../export/previewContent';
 import { Player } from '../../player/Player';
 import { ProgressTracker } from '../../player/tracker';
 import { newId, nowIso } from '../../shared/ids';
-import { annotationLayer, DEFAULT_SURFACE_LAYER_NAME, LIMITS, quizOutline, SURFACE_LAYER_ID, type Annotation, type AnnotationAnchor } from '../../shared/types';
+import { annotationLayer, DEFAULT_SURFACE_LAYER_NAME, LIMITS, quizOutline, SURFACE_LAYER_ID, type Annotation, type AnnotationAnchor, type LayerTransform } from '../../shared/types';
 import { DissectionSlider } from '../../ui/DissectionSlider';
 import { AnnotationList } from '../../ui/AnnotationPanel';
 import { useFullscreen } from '../../ui/hooks';
@@ -13,10 +13,10 @@ import { StructurePanel } from '../../ui/StructurePanel';
 import { Viewport, type ViewportLayer } from '../../ui/Viewport';
 import type { StructureNode } from '../../viewer/meshKeys';
 import type { MarkerState, ModelSource, PickResult } from '../../viewer/types';
-import type { ViewerCore } from '../../viewer/ViewerCore';
+import type { LayerDragTool, ViewerCore } from '../../viewer/ViewerCore';
 import { AnnotationEditor } from '../components/AnnotationEditor';
 import { AppearancePanel } from '../components/AppearancePanel';
-import { completePairs, LayersPanel, matchSide, type MatchState } from '../components/LayersPanel';
+import { completePairs, LayerDragTools, LayersPanel, matchSide, type MatchState } from '../components/LayersPanel';
 import { useConfirm } from '../components/Modal';
 import { ModelFormDialog, ModelInfoList } from '../components/ModelFormDialog';
 import { regenerateThumbnail } from '../pipeline';
@@ -66,6 +66,11 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   const [alignId, setAlignId] = useState<string | null>(null);
   const [ghost, setGhost] = useState({ on: false, opacity: 0.35 });
   const [match, setMatch] = useState<MatchState | null>(null);
+  /** Dragging the layer being aligned in the viewport: the tool, and the transforms before each drag (for undo). */
+  const [dragTool, setDragTool] = useState<LayerDragTool | null>(null);
+  const dragUndo = useRef<{ id: string; transform: LayerTransform }[]>([]);
+  const dragging = useRef(false);
+  const [, setDragUndoCount] = useState(0);
   const [layerSources, setLayerSources] = useState<Record<string, ModelSource>>({});
   const [camTick, setCamTick] = useState(0);
   const pendingFocus = useRef<string | null>(null);
@@ -73,6 +78,32 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   const layerKey = layers.map((l) => `${l.id}:${l.assets.map((a) => a.id).join(',')}`).join('|');
   const layerList = useMemo(() => [{ id: SURFACE_LAYER_ID, name: model?.surfaceName?.trim() || DEFAULT_SURFACE_LAYER_NAME }, ...layers.map((l) => ({ id: l.id, name: l.name.trim() || 'Layer' }))], [model?.surfaceName, layers]);
   const shownLayerRecord = layers.find((l) => l.id === shownLayer) ?? null;
+  const dragLayer = dragTool && alignId && !match && mode === 'view' ? layers.find((l) => l.id === alignId) ?? null : null;
+  // Dragging stops when the layer is no longer being aligned.
+  useEffect(() => {
+    if (!alignId || !layers.some((l) => l.id === alignId)) setDragTool(null);
+    dragUndo.current = [];
+    setDragUndoCount(0);
+  }, [alignId, modelId]);
+  const setLayerTransform = (id: string, transform: LayerTransform) => updateModel(modelId, (m) => ({ ...m, layers: (m.layers ?? []).map((l) => (l.id === id ? { ...l, transform } : l)) }));
+  const onLayerDrag = (id: string, transform: LayerTransform, done: boolean) => {
+    const before = layers.find((l) => l.id === id)?.transform;
+    const stack = dragUndo.current;
+    // The first change of a drag remembers where the layer was.
+    if (before && !dragging.current) {
+      dragging.current = true;
+      stack.push({ id, transform: before });
+      if (stack.length > 50) stack.shift();
+      setDragUndoCount(stack.length);
+    }
+    if (done) dragging.current = false;
+    setLayerTransform(id, transform);
+  };
+  const undoDrag = () => {
+    const last = dragUndo.current.pop();
+    setDragUndoCount(dragUndo.current.length);
+    if (last) setLayerTransform(last.id, last.transform);
+  };
 
   // Open each layer's files as blob URLs too.
   useEffect(() => {
@@ -318,6 +349,11 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
         setMode('view');
         setDraw(null);
         e.stopPropagation();
+      } else if (e.key === 'Escape' && dragTool) {
+        setDragTool(null);
+      } else if ((e.ctrlKey || e.metaKey) && !typing && e.key.toLowerCase() === 'z' && dragTool && dragUndo.current.length) {
+        e.preventDefault();
+        undoDrag();
       } else if ((e.ctrlKey || e.metaKey) && !typing && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         (e.shiftKey ? history.redo : history.undo)();
@@ -328,7 +364,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, history]);
+  }, [mode, history, dragTool, layers]);
 
   // Leave drawing if the annotation disappears (deleted, or undone).
   useEffect(() => {
@@ -400,6 +436,8 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               activeLayer={activeLayer}
               ghostLayer={ghost.on && alignId ? (shownLayer === alignId ? SURFACE_LAYER_ID : shownLayer === SURFACE_LAYER_ID ? alignId : null) : null}
               ghostOpacity={ghost.opacity}
+              layerDrag={dragLayer && dragTool ? { id: dragLayer.id, tool: dragTool } : null}
+              onLayerDrag={onLayerDrag}
               onLayerShown={(id, info, v) => {
                 setShownLayer(id);
                 setStructure(info.structure);
@@ -461,6 +499,17 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               <strong>{mode === 'place' ? 'Click on the model to place the marker' : `Click the model to move “${selected?.label ?? 'the marker'}”`}</strong>
               <span>Drag to rotate first if the spot is not visible. Press Esc to cancel.</span>
               <button type="button" className="btn btn--sm" onClick={() => setMode('view')}>Cancel</button>
+            </div>
+          )}
+          {dragLayer && dragTool && (
+            <div className="ws-banner" role="status" data-testid="drag-banner">
+              <strong>Drag on the view to {dragTool === 'move' ? 'move' : dragTool === 'rotate' ? 'turn' : 'resize'} “{dragLayer.name}”</strong>
+              <span>Hold Shift to turn, Alt/Option to resize. Right-drag (or two-finger click and drag) turns the camera, scroll zooms.</span>
+              <span className="btn-row">
+                <LayerDragTools tool={dragTool} onTool={setDragTool} />
+                <button type="button" className="btn btn--sm" disabled={!dragUndo.current.length} onClick={undoDrag} data-testid="drag-undo">Undo</button>
+                <button type="button" className="btn btn--sm" onClick={() => setDragTool(null)} data-testid="drag-done">Done</button>
+              </span>
             </div>
           )}
           {match && (
@@ -575,7 +624,14 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                 ghost={ghost}
                 onGhost={setGhost}
                 match={match}
-                onMatch={setMatch}
+                onMatch={(m) => { setMatch(m); if (m) setDragTool(null); }}
+                dragTool={dragTool}
+                onDragTool={(t) => {
+                  setDragTool(t);
+                  // The other model is needed to line up against.
+                  if (t && !ghost.on) setGhost({ ...ghost, on: true });
+                  if (t) setMode('view');
+                }}
               />
             </Tabs.Content>
 

@@ -19,6 +19,10 @@ type Listener<K extends keyof ViewerEvents> = (payload: ViewerEvents[K]) => void
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rad = (d: number) => (d * Math.PI) / 180;
+const deg = (r: number) => (r * 180) / Math.PI;
+
+/** What a left-button drag does to the layer being aligned. */
+export type LayerDragTool = 'move' | 'rotate' | 'scale';
 
 /** A loaded model file: the surface model or one of its dissection layers. */
 interface LoadedLayer {
@@ -28,6 +32,8 @@ interface LoadedLayer {
   info: LoadedModelInfo;
   /** Centre of the file's bounds in its own space (the pivot for manual rotation and scaling). */
   localCenter: Vec3;
+  /** The alignment transform last applied. */
+  transform?: LayerTransform;
 }
 
 interface Flight {
@@ -164,6 +170,8 @@ export class ViewerCore {
     this.previewEl.setAttribute('aria-hidden', 'true');
     container.appendChild(this.previewEl);
 
+    // Capture on the container runs before the camera controls see the press.
+    container.addEventListener('pointerdown', this.onLayerDragDown, { capture: true });
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
@@ -257,6 +265,7 @@ export class ViewerCore {
 
   clearModel(): void {
     this.setGhostLayer(null);
+    this.setLayerDrag(null);
     for (const l of this.layers.values()) {
       this.wrapper.remove(l.holder);
       disposeModel(l.root);
@@ -318,6 +327,7 @@ export class ViewerCore {
     const l = this.layers.get(id);
     if (!l) return;
     if (this.ghost?.id === id) this.setGhostLayer(null);
+    if (this.layerDrag?.id === id) this.setLayerDrag(null);
     if (this.activeLayer === id) this.setActiveLayer(SURFACE_LAYER_ID);
     this.wrapper.remove(l.holder);
     disposeModel(l.root);
@@ -329,6 +339,7 @@ export class ViewerCore {
   setLayerTransform(id: string, t: LayerTransform): void {
     const l = this.layers.get(id);
     if (!l || id === SURFACE_LAYER_ID) return;
+    l.transform = { position: [...t.position], rotation: [...t.rotation], scale: t.scale };
     l.holder.position.set(t.position[0], t.position[1], t.position[2]);
     l.holder.rotation.set(rad(t.rotation[0]), rad(t.rotation[1]), rad(t.rotation[2]), 'XYZ');
     l.holder.scale.setScalar(t.scale);
@@ -921,6 +932,170 @@ export class ViewerCore {
     this.updateOcclusionNow();
     const state = this.markerStates[id];
     if (state === 'occluded' || state === 'offscreen') this.focusAnnotation(id, true);
+  }
+
+  // ───────────────────── dragging a layer into line ─────────────────────
+  /**
+   * Lets the author line a layer up by hand: while set, a left-button drag on the model moves, turns or resizes
+   * that layer (shown or ghosted) instead of the camera. Shift turns and Alt/Option resizes whatever the tool;
+   * the right button and the wheel still move the camera. Turning and resizing pivot about the layer's centre.
+   * Each change is reported with the `layerDrag` event (`done` on release). Pass null to stop.
+   */
+  setLayerDrag(opts: { id: string; tool: LayerDragTool } | null): void {
+    if (opts && (opts.id === SURFACE_LAYER_ID || !this.layers.has(opts.id))) opts = null;
+    if (this.layerDragging && (!opts || opts.id !== this.layerDragging.id)) this.endLayerDrag(true);
+    this.layerDrag = opts;
+    this.container.classList.toggle('av-viewer--layer-drag', !!opts);
+    this.container.dataset.layerTool = opts?.tool ?? '';
+    // The right button turns the camera while the left one is busy with the layer.
+    this.controls.mouseButtons = opts ? { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.controls.touches = { ONE: opts ? null : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN } as typeof this.controls.touches;
+  }
+
+  getLayerDrag(): { id: string; tool: LayerDragTool } | null {
+    return this.layerDrag;
+  }
+
+  private layerDrag: { id: string; tool: LayerDragTool } | null = null;
+  private layerDragging: {
+    id: string;
+    pointerId: number;
+    tool: LayerDragTool;
+    start: LayerTransform;
+    startQuat: THREE.Quaternion;
+    x: number;
+    y: number;
+    /** Layer centre in its file's own space, in its parent's space, and in the world. */
+    pivotLocal: THREE.Vector3;
+    pivotParent: THREE.Vector3;
+    pivotWorld: THREE.Vector3;
+    parentInv: THREE.Matrix4;
+    parentQuat: THREE.Quaternion;
+    planeHit: THREE.Vector3 | null;
+    last: LayerTransform;
+  } | null = null;
+
+  private readonly onLayerDragDown = (e: PointerEvent) => {
+    const d = this.layerDrag;
+    if (!d || e.target !== this.canvas || e.button !== 0 || this.cameraLocked || this.layerDragging) return;
+    const l = this.layers.get(d.id);
+    if (!l) return;
+    // Keeps the camera controls and click picking out of this drag.
+    e.stopPropagation();
+    e.preventDefault();
+    this.canvas.focus({ preventScroll: true });
+    const tool: LayerDragTool = e.altKey ? 'scale' : e.shiftKey ? 'rotate' : d.tool;
+    l.holder.updateMatrixWorld(true);
+    const parent = l.holder.parent!;
+    parent.updateMatrixWorld(true);
+    const pivotLocal = new THREE.Vector3(...l.localCenter);
+    const pivotWorld = pivotLocal.clone().applyMatrix4(l.holder.matrixWorld);
+    const parentInv = parent.matrixWorld.clone().invert();
+    const start: LayerTransform = l.transform ?? {
+      position: [l.holder.position.x, l.holder.position.y, l.holder.position.z],
+      rotation: [deg(l.holder.rotation.x), deg(l.holder.rotation.y), deg(l.holder.rotation.z)],
+      scale: l.holder.scale.x,
+    };
+    this.layerDragging = {
+      id: d.id,
+      pointerId: e.pointerId,
+      tool,
+      start,
+      startQuat: l.holder.quaternion.clone(),
+      x: e.clientX,
+      y: e.clientY,
+      pivotLocal,
+      pivotParent: pivotWorld.clone().applyMatrix4(parentInv),
+      pivotWorld,
+      parentInv,
+      parentQuat: parent.getWorldQuaternion(new THREE.Quaternion()),
+      planeHit: tool === 'move' ? this.layerDragPlaneHit(pivotWorld, e.clientX, e.clientY) : null,
+      last: start,
+    };
+    this.flight = null;
+    this.markers.closePopover();
+    this.container.classList.add('av-viewer--layer-dragging');
+    window.addEventListener('pointermove', this.onLayerDragMove);
+    window.addEventListener('pointerup', this.onLayerDragUp);
+    window.addEventListener('pointercancel', this.onLayerDragUp);
+  };
+
+  private readonly onLayerDragMove = (e: PointerEvent) => {
+    const s = this.layerDragging;
+    if (!s || e.pointerId !== s.pointerId) return;
+    const l = this.layers.get(s.id);
+    if (!l) return void this.endLayerDrag(false);
+    let quat = s.startQuat.clone();
+    let scale = s.start.scale;
+    let position = new THREE.Vector3(...s.start.position);
+    if (s.tool === 'move') {
+      const hit = this.layerDragPlaneHit(s.pivotWorld, e.clientX, e.clientY);
+      if (!hit || !s.planeHit) return;
+      const a = s.planeHit.clone().applyMatrix4(s.parentInv);
+      const b = hit.applyMatrix4(s.parentInv);
+      position.add(b.sub(a));
+    } else {
+      if (s.tool === 'rotate') {
+        // Virtual trackball centred on the layer: dragging across the middle tumbles it, around the rim spins it.
+        const r = this.canvas.getBoundingClientRect();
+        const c = s.pivotWorld.clone().project(this.camera);
+        const cx = r.left + ((c.x + 1) / 2) * r.width;
+        const cy = r.top + ((1 - c.y) / 2) * r.height;
+        const R = Math.max(40, 0.45 * Math.min(r.width, r.height));
+        const ball = (x: number, y: number) => {
+          const v = new THREE.Vector3((x - cx) / R, -(y - cy) / R, 0);
+          const d2 = v.x * v.x + v.y * v.y;
+          if (d2 < 1) v.z = Math.sqrt(1 - d2);
+          return v.normalize();
+        };
+        const qCam = new THREE.Quaternion().setFromUnitVectors(ball(s.x, s.y), ball(e.clientX, e.clientY));
+        // Camera space → world → the layer's parent space.
+        const camQ = this.camera.quaternion;
+        const qWorld = camQ.clone().multiply(qCam).multiply(camQ.clone().invert());
+        const qParent = s.parentQuat.clone().invert().multiply(qWorld).multiply(s.parentQuat);
+        quat = qParent.multiply(s.startQuat);
+      } else {
+        // Up (or right) grows the layer, down (or left) shrinks it.
+        const d = (e.clientX - s.x) - (e.clientY - s.y);
+        scale = THREE.MathUtils.clamp(s.start.scale * Math.exp(d * 0.004), 1e-6, 1e6);
+      }
+      // Turn and resize about the layer's centre, so it stays under the pointer.
+      position = s.pivotParent.clone().sub(s.pivotLocal.clone().multiplyScalar(scale).applyQuaternion(quat));
+    }
+    const e3 = new THREE.Euler().setFromQuaternion(quat, 'XYZ');
+    const r6 = (v: number) => Math.round(v * 1e6) / 1e6 || 0;
+    const r4 = (v: number) => Math.round(v * 1e4) / 1e4 || 0;
+    const t: LayerTransform = {
+      position: [r6(position.x), r6(position.y), r6(position.z)],
+      // Moving leaves the turn and size exactly as they were.
+      rotation: s.tool === 'rotate' ? [r4(deg(e3.x)), r4(deg(e3.y)), r4(deg(e3.z))] : s.start.rotation,
+      scale: s.tool === 'scale' ? Number(scale.toPrecision(7)) : s.start.scale,
+    };
+    s.last = t;
+    this.setLayerTransform(s.id, t);
+    this.emit('layerDrag', { id: s.id, transform: t, done: false });
+  };
+
+  private readonly onLayerDragUp = (e: PointerEvent) => {
+    if (this.layerDragging && e.pointerId === this.layerDragging.pointerId) this.endLayerDrag(true);
+  };
+
+  private endLayerDrag(report: boolean): void {
+    const s = this.layerDragging;
+    this.layerDragging = null;
+    window.removeEventListener('pointermove', this.onLayerDragMove);
+    window.removeEventListener('pointerup', this.onLayerDragUp);
+    window.removeEventListener('pointercancel', this.onLayerDragUp);
+    this.container.classList.remove('av-viewer--layer-dragging');
+    if (s && report) this.emit('layerDrag', { id: s.id, transform: s.last, done: true });
+  }
+
+  /** Where a client position meets the plane through `p` facing the camera. */
+  private layerDragPlaneHit(p: THREE.Vector3, clientX: number, clientY: number): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(this.pointerToNdc(clientX, clientY), this.camera);
+    const n = this.camera.getWorldDirection(new THREE.Vector3());
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, p);
+    return this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
   }
 
   // ──────────────────────── quiz answer areas ────────────────────────
@@ -1526,6 +1701,8 @@ export class ViewerCore {
     cancelAnimationFrame(this.previewRaf);
     ViewerCore.instances.delete(this);
     this.resizeObserver?.disconnect();
+    this.endLayerDrag(false);
+    this.container.removeEventListener('pointerdown', this.onLayerDragDown, { capture: true });
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);

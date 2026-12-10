@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Ghost, MousePointerClick, RotateCcw, Trash2, Upload, Wand2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Ghost, Hand, MousePointerClick, Move, Rotate3d, RotateCcw, Scaling, Trash2, Upload, Wand2 } from 'lucide-react';
 import { autoAlign, editAboutPivot, fitSimilarity, similarityToTransform, transformToSimilarity } from '../../shared/align';
 import {
   annotationLayer,
@@ -14,7 +14,7 @@ import {
   type Vec3,
 } from '../../shared/types';
 import { humaniseFileName, planImports } from '../../storage/importer';
-import type { ViewerCore } from '../../viewer/ViewerCore';
+import type { LayerDragTool, ViewerCore } from '../../viewer/ViewerCore';
 import { addLayerFromCandidate, removeLayer } from '../pipeline';
 import { useStudio } from '../state/store';
 import { toast } from '../state/toasts';
@@ -36,6 +36,25 @@ export function completePairs(m: MatchState): { surface: Vec3; layer: Vec3 }[] {
   return m.pairs.filter((p): p is { surface: Vec3; layer: Vec3 } => !!p.surface && !!p.layer);
 }
 
+const DRAG_TOOLS: { tool: LayerDragTool; label: string; icon: typeof Move; title: string }[] = [
+  { tool: 'move', label: 'Move', icon: Move, title: 'Drag to slide the layer across the screen' },
+  { tool: 'rotate', label: 'Turn', icon: Rotate3d, title: 'Drag to turn the layer about its centre (drag near the edge of the view to spin it)' },
+  { tool: 'scale', label: 'Resize', icon: Scaling, title: 'Drag up to enlarge the layer, down to shrink it' },
+];
+
+/** Move / Turn / Resize buttons for dragging a layer into line in the viewport. */
+export function LayerDragTools({ tool, onTool }: { tool: LayerDragTool | null; onTool: (t: LayerDragTool) => void }) {
+  return (
+    <span className="seg" role="group" aria-label="What dragging the layer does">
+      {DRAG_TOOLS.map(({ tool: t, label, icon: Icon, title }) => (
+        <button key={t} type="button" className="btn btn--sm" aria-pressed={tool === t} title={title} onClick={() => onTool(t)} data-testid={`drag-tool-${t}`}>
+          <Icon /> {label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 const fmtPct = (v: number) => (v < 0.001 ? '< 0.1 %' : `${(v * 100).toFixed(1)} %`);
 
 interface Props {
@@ -50,9 +69,12 @@ interface Props {
   onGhost: (g: { on: boolean; opacity: number }) => void;
   match: MatchState | null;
   onMatch: (m: MatchState | null) => void;
+  /** Dragging the aligned layer in the viewport (null: drags move the camera). */
+  dragTool: LayerDragTool | null;
+  onDragTool: (t: LayerDragTool | null) => void;
 }
 
-export function LayersPanel({ model, viewer, activeLayer, shownLayer, onShowLayer, alignId, onAlignId, ghost, onGhost, match, onMatch }: Props) {
+export function LayersPanel({ model, viewer, activeLayer, shownLayer, onShowLayer, alignId, onAlignId, ghost, onGhost, match, onMatch, dragTool, onDragTool }: Props) {
   const updateModel = useStudio((s) => s.updateModel);
   const confirm = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -231,6 +253,15 @@ export function LayersPanel({ model, viewer, activeLayer, shownLayer, onShowLaye
               <label className="align-range">Ghost opacity <input type="range" min={0.1} max={0.8} step={0.05} value={ghost.opacity} onChange={(e) => onGhost({ ...ghost, opacity: Number(e.target.value) })} /></label>
             )}
             <span className="hint">Compare with the slider: switch between “{model.surfaceName?.trim() || DEFAULT_SURFACE_LAYER_NAME}” and “{aligned.name}”. Shared parts should not move.</span>
+          </div>
+
+          <div className="align-drag" data-testid="align-drag">
+            <h5><Hand size={16} aria-hidden="true" /> Line it up by dragging</h5>
+            <p className="hint">Pick a tool, then drag on the model in the view until “{aligned.name}” sits on the ghost. Hold Shift to turn and Alt/Option to resize at any time; right-drag (or two-finger click and drag) still turns the camera. Check from a few angles. The numbers below follow along.</p>
+            <div className="btn-row">
+              <LayerDragTools tool={dragTool} onTool={(t) => onDragTool(dragTool === t ? null : t)} />
+              {dragTool && <button type="button" className="btn btn--sm" onClick={() => onDragTool(null)}>Done</button>}
+            </div>
           </div>
 
           <fieldset className="align-fields">

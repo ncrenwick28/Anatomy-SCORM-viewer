@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type MutableRefObject } from 'react';
 import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Maximize2, Minimize2, Move, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { annotationLayer, SURFACE_LAYER_ID, type Annotation, type AnswerRegion, type BackgroundSetting, type LayerTransform, type LightingSettings, type ViewSettings } from '../shared/types';
-import { ViewerCore } from '../viewer/ViewerCore';
+import { ViewerCore, type LayerDragTool } from '../viewer/ViewerCore';
 import { ModelLoadError } from '../viewer/loader';
 import type { LoadProgress, LoadedModelInfo, MarkerState, ModelSource, PickResult } from '../viewer/types';
 import '../viewer/viewer.css';
@@ -62,6 +62,10 @@ export interface ViewportProps {
   /** Draws this layer as a translucent ghost over the shown one (alignment aid). */
   ghostLayer?: string | null;
   ghostOpacity?: number;
+  /** While set, a left-button drag moves, turns or resizes this layer instead of the camera (alignment by hand). */
+  layerDrag?: { id: string; tool: LayerDragTool } | null;
+  /** Called as a layer is dragged into line (`done` when the button is released). */
+  onLayerDrag?: (id: string, transform: LayerTransform, done: boolean) => void;
   /** Called when a layer is shown (after loading if needed), with its structure tree. */
   onLayerShown?: (id: string, info: LoadedModelInfo, viewer: ViewerCore) => void;
 }
@@ -119,6 +123,7 @@ export function Viewport(props: ViewportProps) {
       viewer.on('visibility', () => latest.current.onVisibility?.()),
       viewer.on('cameraMoved', () => latest.current.onCameraMoved?.()),
       viewer.on('contextLost', () => setContextLost(true)),
+      viewer.on('layerDrag', ({ id, transform, done }) => latest.current.onLayerDrag?.(id, transform, done)),
     ];
     return () => {
       offs.forEach((o) => o());
@@ -228,6 +233,9 @@ export function Viewport(props: ViewportProps) {
   }, [wantLayer, load.status, layerLoads]);
 
   useEffect(() => void viewerRef.current?.setGhostLayer(load.status === 'ready' ? props.ghostLayer ?? null : null, props.ghostOpacity), [props.ghostLayer, props.ghostOpacity, shownLayer, layerLoads, load.status]);
+  const dragId = props.layerDrag?.id ?? null;
+  const dragTool = props.layerDrag?.tool ?? null;
+  useEffect(() => void viewerRef.current?.setLayerDrag(load.status === 'ready' && dragId && dragTool ? { id: dragId, tool: dragTool } : null), [dragId, dragTool, layerLoads, load.status]);
   const layerLoading = load.status === 'ready' && wantLayer !== shownLayer && !loadedKeys.current.get(wantLayer)?.startsWith('error:');
 
   // Keep the viewer in step with props.
