@@ -179,12 +179,28 @@ export interface Annotation {
   /** Quiz answer area drawn around the structure (optional; without one the quiz uses the nearest marker on the clicked part). */
   region?: AnswerRegion | null;
   /**
+   * The camera the quiz shows this structure from (locked while a question about it is open). Saved when the
+   * annotation is added, before the author zooms in to draw the answer area, and can be reset from the editor.
+   * Absent in annotations from before this existed: the view the first area was drawn from is used instead.
+   */
+  quizView?: CameraView | null;
+  /**
    * Dissection layer the annotation is placed on (see ModelRecord.layers). Absent or null = the model's own
    * (surface) layer. The anchor, answer area and mesh keys all refer to that layer's model file.
    */
   layerId?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * The first answer-area outline with the view the quiz shows it from: the annotation's own quiz view when it has
+ * one, otherwise the view the outline was drawn from. Null without an answer area.
+ */
+export function quizOutline(a: Pick<Annotation, 'region' | 'quizView'>): RegionOutline | null {
+  const first = a.region?.outlines[0];
+  if (!first) return null;
+  return a.quizView ? { ...first, view: a.quizView } : first;
 }
 
 /** Licence of Wikipedia article text. */
