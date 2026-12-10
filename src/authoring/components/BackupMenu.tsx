@@ -163,7 +163,7 @@ function RestoreDialog({ open, onOpenChange, onBackup }: { open: boolean; onOpen
           </div>
           <fieldset className="field" style={{ marginTop: 14 }}>
             <legend className="label">How should it be restored?</legend>
-            <label className="check"><input type="radio" name="restore-mode" checked={mode === 'merge'} onChange={() => setMode('merge')} /><span><strong>Add to my current project</strong><br /><span className="hint">Imports the backup's models as new models. Nothing existing is changed.</span></span></label>
+            <label className="check"><input type="radio" name="restore-mode" checked={mode === 'merge'} onChange={() => setMode('merge')} /><span><strong>Add to my current project</strong><br /><span className="hint">Imports the backup's models as new models. Nothing existing is changed.{existing === 0 ? ' As there are no models here yet, the categories and package settings (title, logo, options) are restored too.' : ''}</span></span></label>
             <label className="check"><input type="radio" name="restore-mode" checked={mode === 'replace'} onChange={() => setMode('replace')} /><span><strong>Replace my current project</strong><br /><span className="hint">Deletes the {existing} model{existing === 1 ? '' : 's'} currently stored in this browser and everything else in the project.</span></span></label>
           </fieldset>
           {mode === 'replace' && existing > 0 && (
