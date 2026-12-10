@@ -213,3 +213,39 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
   await expect(page.getByRole('alert').filter({ hasText: 'whole number from -50 to 100' })).toBeVisible();
   await page.context().close();
 });
+
+test('quiz answer areas: a loop drawn partly off the model is shown whole, as drawn', async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+  await gotoApp(page);
+  await loadDemo(page);
+  await openModel(page, KNEE);
+  const before = (await annotations(page)).length;
+  await page.getByTestId('add-at-centre').click();
+  await expect(page.getByTestId('draw-banner')).toContainText('Draw around the edge');
+
+  // Find the model's edge to the right of the centre, then draw a loop straddling it: about half of it is off the model.
+  const edge = await page.evaluate(() => {
+    const v = (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary();
+    const r = v.canvas.getBoundingClientRect();
+    const cy = r.top + r.height / 2;
+    let x = r.left + r.width / 2;
+    while (x < r.right - 60 && v.pickAt(x, cy)) x += 2;
+    return x < r.right - 60 ? { x, y: cy } : null;
+  });
+  expect(edge, 'the model edge right of the centre').not.toBeNull();
+  const radius = 30;
+  await page.mouse.move(edge!.x + radius, edge!.y);
+  await page.mouse.down();
+  for (let a = 10; a <= 360; a += 10) await page.mouse.move(edge!.x + radius * Math.cos((a * Math.PI) / 180), edge!.y + radius * Math.sin((a * Math.PI) / 180));
+  await page.mouse.up();
+  await expect(page.getByTestId('answer-area-status')).toContainText('Drawn: ');
+  await waitSaved(page);
+  const anns = await annotations(page);
+  expect(anns.length).toBe(before + 1);
+  const points = anns[anns.length - 1].region!.outlines[0].points.length;
+  const segments = await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().regionOverlaySegments());
+  if (process.env.SNAP_SHOT) await page.locator('.ws-stage').screenshot({ path: process.env.SNAP_SHOT });
+  // One segment per side of the drawn loop, including the closing one: no gaps where the pen left the model.
+  expect(segments).toBe(points);
+});

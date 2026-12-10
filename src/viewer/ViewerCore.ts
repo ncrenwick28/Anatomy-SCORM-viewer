@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { insideWithAllowance, outlineSize, projectToOutline, simplifyOutline, type Pt } from '../shared/region';
+import { insideWithAllowance, pointInPolygon, projectToOutline, simplifyOutline, type Pt } from '../shared/region';
 import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, CameraView, LayerTransform, LightingSettings, RegionOutline, Vec3 } from '../shared/types';
 import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING, SURFACE_LAYER_ID } from '../shared/types';
 import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, frameBox } from './framing';
@@ -1256,39 +1256,22 @@ export class ViewerCore {
       this.markDirty();
       return;
     }
+    // The outline is the loop exactly as drawn, laid flat facing the view it was drawn from (a 2D overlay in
+    // that view), at the depth of the structure inside it. So no part of it is lost where the pen went just off
+    // the model, and from the drawing / quiz view it sits on the screen exactly where the author drew it.
     const positions: number[] = [];
-    const lift = this.radius * 0.004;
-    const maxJump = this.radius * 0.06;
     (this.raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
     this.raycaster.near = 0;
     this.raycaster.far = Infinity;
     for (const o of this.region.outlines) {
+      if (o.points.length < 2) continue;
       const b = this.outlineBasis(o);
-      const meshes = this.outlineMeshes(o);
-      const step = Math.max(outlineSize(o.points) / 160, 1e-9);
-      const samples: (THREE.Vector3 | null)[] = [];
+      const depth = this.outlineDepth(o, b);
+      const at = ([x, y]: [number, number]) => b.eye.clone().addScaledVector(b.forward, depth).addScaledVector(b.right, x * depth).addScaledVector(b.up, y * depth);
       for (let i = 0; i < o.points.length; i++) {
-        const a = o.points[i];
-        const c = o.points[(i + 1) % o.points.length];
-        const n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / step));
-        for (let k = 0; k < n; k++) {
-          const x = a[0] + ((c[0] - a[0]) * k) / n;
-          const y = a[1] + ((c[1] - a[1]) * k) / n;
-          const dir = b.forward.clone().addScaledVector(b.right, x).addScaledVector(b.up, y).normalize();
-          this.raycaster.set(b.eye, dir);
-          const hit = this.raycaster.intersectObjects(meshes, false)[0];
-          if (!hit) {
-            samples.push(null);
-            continue;
-          }
-          const nrm = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : dir.clone().negate();
-          samples.push(hit.point.clone().addScaledVector(nrm, lift));
-        }
-      }
-      for (let i = 0; i < samples.length; i++) {
-        const p = samples[i];
-        const q = samples[(i + 1) % samples.length];
-        if (p && q && p.distanceTo(q) < maxJump) positions.push(p.x, p.y, p.z, q.x, q.y, q.z);
+        const p = at(o.points[i]);
+        const q = at(o.points[(i + 1) % o.points.length]);
+        positions.push(p.x, p.y, p.z, q.x, q.y, q.z);
       }
     }
     if (!positions.length) return;
@@ -1297,8 +1280,8 @@ export class ViewerCore {
     const make = (color: number, width: number, order: number) => {
       const geo = new LineSegmentsGeometry();
       geo.setPositions(positions);
-      // Neither line writes depth, so the bright core always draws over its dark edge (both still hide behind the model).
-      const mat = new LineMaterial({ color, linewidth: width, worldUnits: false, depthWrite: false });
+      // Drawn over the model (no depth test): it is an overlay of the drawn loop, not a line on the surface.
+      const mat = new LineMaterial({ color, linewidth: width, worldUnits: false, depthWrite: false, depthTest: false });
       mat.resolution.set(this.width, this.height);
       this.regionMaterials.push(mat);
       const line = new LineSegments2(geo, mat);
@@ -1311,6 +1294,34 @@ export class ViewerCore {
     this.regionGroup = group;
     this.scene.add(group);
     this.markDirty();
+  }
+
+  /**
+   * Distance along the view direction at which an outline's flat overlay is placed: the median depth of the
+   * model surface inside the loop as seen from its eye (falling back to the model's centre).
+   */
+  private outlineDepth(o: RegionOutline, b: ReturnType<ViewerCore['outlineBasis']>): number {
+    const meshes = this.outlineMeshes(o);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of o.points) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    const depths: number[] = [];
+    const n = 9;
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++) {
+        const pt: [number, number] = [minX + ((maxX - minX) * (i + 0.5)) / n, minY + ((maxY - minY) * (j + 0.5)) / n];
+        if (!pointInPolygon(pt, o.points)) continue;
+        const dir = b.forward.clone().addScaledVector(b.right, pt[0]).addScaledVector(b.up, pt[1]);
+        this.raycaster.set(b.eye, dir.clone().normalize());
+        const hit = this.raycaster.intersectObjects(meshes, false)[0];
+        if (hit) depths.push(hit.point.clone().sub(b.eye).dot(b.forward));
+      }
+    if (depths.length) return depths.sort((a, c) => a - c)[depths.length >> 1];
+    return Math.max(this.boundsCenter.clone().sub(b.eye).dot(b.forward), this.radius * 0.1);
   }
 
   /** Number of drawn line segments of the answer-area overlay (for tests). */
