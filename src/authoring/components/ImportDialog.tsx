@@ -114,10 +114,12 @@ export function ImportDialog({ open, onOpenChange, onImported }: { open: boolean
     } else onOpenChange(false);
   };
 
-  const Row = ({ c }: { c: ImportCandidate }) => {
+  // A plain render function, not a component: a component defined here would be a new type on every
+  // render, so React would remount the row (and its title input) on each keystroke and drop focus.
+  const renderRow = (c: ImportCandidate) => {
     const ok = !c.errors.length;
     return (
-      <li className={`imp-row ${ok ? '' : 'is-bad'}`}>
+      <li key={c.id} className={`imp-row ${ok ? '' : 'is-bad'}`}>
         <div className="imp-row__icon">{ok ? <CheckCircle2 className="ok" aria-hidden="true" /> : <XCircle className="bad" aria-hidden="true" />}</div>
         <div className="imp-row__main">
           <div className="imp-row__file"><FileBox size={15} aria-hidden="true" /> <strong>{c.entry.file.name}</strong> <span className="hint">{c.kind.toUpperCase()} · {fmt(c.totalBytes)}{c.companions.length ? ` · ${c.companions.length} companion file${c.companions.length === 1 ? '' : 's'}` : ''}{c.summary ? ` · ${c.summary.meshCount} mesh${c.summary.meshCount === 1 ? '' : 'es'}` : ''}</span></div>
@@ -173,7 +175,7 @@ export function ImportDialog({ open, onOpenChange, onImported }: { open: boolean
 
       {plan && !busy && (
         <>
-          {plan.candidates.length > 0 && <ul className="imp-list" aria-label="Files to import">{plan.candidates.map((c) => <Row key={c.id} c={c} />)}</ul>}
+          {plan.candidates.length > 0 && <ul className="imp-list" aria-label="Files to import">{plan.candidates.map(renderRow)}</ul>}
           {missingAll.length > 0 && (
             <div className="callout callout--warn" role="status">
               <div>

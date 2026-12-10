@@ -56,7 +56,12 @@ test.describe.serial('authoring journey', () => {
     await page.locator('#imp-region-region-lower-limb').check();
     await page.locator('#imp-region-region-back').check();
     await page.locator('#imp-system-system-skeletal').check();
-    await page.getByRole('textbox', { name: /Title for test-femur.glb/ }).fill('Femur test model');
+    // Type key by key (not fill): the field must keep focus between keystrokes.
+    const title = page.getByRole('textbox', { name: /Title for test-femur.glb/ });
+    await title.fill('');
+    await title.pressSequentially('Femur test model');
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue('Femur test model');
     await page.getByTestId('import-confirm').click();
     await expect(card(page, 'Femur test model')).toBeVisible({ timeout: 60_000 });
     await waitSaved(page);
