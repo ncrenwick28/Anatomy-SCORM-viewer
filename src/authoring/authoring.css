@@ -172,6 +172,17 @@
 .slider label { font-size: 0.88rem; }
 .slider output { font-size: 0.82rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); min-height: 28px; }
+/* Model look adjustments: a column of icon tools, each with one slider. */
+.adjust { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; align-items: start; }
+.adjust__tools { display: grid; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-3); }
+.adjust__tool { position: relative; display: grid; justify-items: center; gap: 4px; padding: 9px 4px 8px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 0.78rem; letter-spacing: 0.02em; cursor: pointer; }
+.adjust__tool svg { width: 18px; height: 18px; }
+.adjust__tool:hover { background: rgba(255, 255, 255, 0.55); }
+.adjust__tool.is-on { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-sm); }
+.adjust__tool:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.adjust__dot { position: absolute; top: 6px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.adjust__panel { padding-top: 4px; }
+.adjust__ends { display: flex; justify-content: space-between; gap: 8px; margin-top: -6px; font-size: 0.75rem; color: var(--text-muted); }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch { width: 38px; height: 38px; border-radius: 10px; border: 2px solid var(--border-strong); cursor: pointer; padding: 0; position: relative; overflow: hidden; }
 .swatch[aria-pressed='true'], .swatch.is-on { border-color: var(--accent); box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--accent); }

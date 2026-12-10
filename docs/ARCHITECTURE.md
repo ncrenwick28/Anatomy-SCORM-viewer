@@ -55,7 +55,7 @@ The Zustand store (`authoring/state/store.ts`) holds the working copy and writes
 
 ## Main data structures (`src/shared/types.ts`)
 - **`ModelRecord`** – `id`, `title`, `description` (rich-text string), `credit`, `regionIds[]`, `systemIds[]` (many-to-many), `format`, `entryName`, `assets[]` (`AssetRef`: flat safe file names), `thumbnailAssetId`, `stats`, `view` (`ViewSettings`), `annotations[]`, `meshLabels`.
-- **`ViewSettings`** – `camera` (`CameraView`: position, target, up, quaternion, zoom, fov, **aspect**), `background`, `lighting`, `hiddenMeshKeys[]`.
+- **`ViewSettings`** – `camera` (`CameraView`: position, target, up, quaternion, zoom, fov, **aspect**), `background`, `lighting` (lights, exposure, and the optional colour adjustments `contrast`, `temperature`, `tint`, `saturation`, `vibrance`, each −100…100, applied in the model materials before tone mapping by `viewer/colorGrade.ts`), `hiddenMeshKeys[]`.
 - **`Annotation`** – `label`, `description`, `category`, `link {url,title}|null`, `required`, and `anchor`.
 - **`AnnotationAnchor`** – `{ meshKey, meshName, position, normal }` in the **local space of the mesh**. `meshKey` is the child-index path from the scene root ("0/3/1"; `viewer/meshKeys.ts`). Because the stored model file is shipped byte-for-byte in the package, the same keys resolve in the player. A name check and a unique-name fallback guard against re-ordered files.
 - **`ExportConfig`** – title/description/intro, logo asset, accent, `features`, `completion` (`launch` | `open-all` | `open-all-and-annotations`), `selectedModelIds`.
