@@ -184,10 +184,14 @@ export async function restoreBackup(store: ProjectStore, parsed: ParsedBackup, m
     }
     return nid;
   };
-  const now = new Date().toISOString();
-  const models: ModelRecord[] = manifest.models.map((m) => ({
+  // Restored models keep the backup's library order (the library sorts by creation time).
+  const now = Date.now();
+  const stamp = (i: number) => new Date(now + i).toISOString();
+  const modelIdMap = new Map(manifest.models.map((m) => [m.id, newId('model')]));
+  const ordered = [...manifest.models].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const models: ModelRecord[] = ordered.map((m, i) => ({
     ...(m as ModelRecord),
-    id: newId('model'),
+    id: modelIdMap.get(m.id)!,
     rev: newId('rev'),
     assets: m.assets.map((a) => ({ ...a, id: mapAsset(a.id) })),
     ...(m.layers ? { layers: m.layers.map((l) => ({ ...l, assets: l.assets.map((a) => ({ ...a, id: mapAsset(a.id) })) })) } : {}),
@@ -195,16 +199,31 @@ export async function restoreBackup(store: ProjectStore, parsed: ParsedBackup, m
     annotations: (m.annotations as ModelRecord['annotations']).map((a) =>
       a.wiki?.image ? { ...a, wiki: { ...a.wiki, image: { ...a.wiki.image, assetId: mapAsset(a.wiki.image.assetId) } } } : a,
     ),
-    createdAt: now,
-    updatedAt: now,
+    createdAt: stamp(i),
+    updatedAt: stamp(i),
   }));
   const mergeCats = (a: { id: string; name: string }[], b: { id: string; name: string }[]) => [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
-  const project: Project = {
-    regions: mergeCats(current.regions, manifest.regions),
-    systems: mergeCats(current.systems, manifest.systems),
-    exportConfig: current.exportConfig,
-    rev: newId('rev'),
-  };
+  // Adding to a project that has no models yet (a fresh install, or a new browser) also brings back the backup's
+  // categories and course settings: the logo, package options and the models chosen for export. The current
+  // ones are only the defaults then, and otherwise restoring with the default choice would quietly lose them.
+  const empty = (await store.listModels()).length === 0;
+  const project: Project = empty
+    ? {
+        regions: manifest.regions,
+        systems: manifest.systems,
+        exportConfig: {
+          ...manifest.exportConfig,
+          logoAssetId: manifest.exportConfig.logoAssetId ? mapAsset(manifest.exportConfig.logoAssetId) : null,
+          selectedModelIds: manifest.exportConfig.selectedModelIds.map((id) => modelIdMap.get(id)).filter((id): id is string => !!id),
+        },
+        rev: newId('rev'),
+      }
+    : {
+        regions: mergeCats(current.regions, manifest.regions),
+        systems: mergeCats(current.systems, manifest.systems),
+        exportConfig: current.exportConfig,
+        rev: newId('rev'),
+      };
   await store.addAll(models, assets, project);
   return { models: models.length };
 }
