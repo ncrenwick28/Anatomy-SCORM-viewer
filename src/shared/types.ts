@@ -180,10 +180,17 @@ export interface Annotation {
   region?: AnswerRegion | null;
   /**
    * The camera the quiz shows this structure from (locked while a question about it is open). Saved when the
-   * annotation is added, before the author zooms in to draw the answer area, and can be reset from the editor.
-   * Absent in annotations from before this existed: the view the first area was drawn from is used instead.
+   * annotation is added, replaced by the view the answer area is drawn in (so the drawn outline lines up), and can
+   * be reset from the editor. Absent in annotations from before this existed: the view the first area was drawn
+   * from is used instead.
    */
   quizView?: CameraView | null;
+  /**
+   * The camera students are turned to when they choose this annotation in the Annotations tab (outside the quiz).
+   * Saved when the annotation is added and can be reset from the editor. Absent in annotations from before this
+   * existed: the quiz view is used instead (see listViewOf).
+   */
+  listView?: CameraView | null;
   /**
    * Dissection layer the annotation is placed on (see ModelRecord.layers). Absent or null = the model's own
    * (surface) layer. The anchor, answer area and mesh keys all refer to that layer's model file.
@@ -201,6 +208,14 @@ export function quizOutline(a: Pick<Annotation, 'region' | 'quizView'>): RegionO
   const first = a.region?.outlines[0];
   if (!first) return null;
   return a.quizView ? { ...first, view: a.quizView } : first;
+}
+
+/**
+ * The view students see an annotation from when they choose it in the Annotations tab: its own list view, else its
+ * quiz view, else the view its first answer area was drawn in. Null when it has none of these.
+ */
+export function listViewOf(a: Pick<Annotation, 'region' | 'quizView' | 'listView'>): CameraView | null {
+  return a.listView ?? a.quizView ?? a.region?.outlines[0]?.view ?? null;
 }
 
 /** Licence of Wikipedia article text. */

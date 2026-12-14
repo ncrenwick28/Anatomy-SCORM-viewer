@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
-import { ArrowLeft, Crosshair, Eye, EyeOff, Info, Layers, Layers3, MapPin, Pencil, PlayCircle, Plus, Redo2, Save, Sun, Undo2 } from 'lucide-react';
+import { ArrowLeft, Camera, Crosshair, Eye, EyeOff, Info, Layers, Layers3, MapPin, Pencil, PlayCircle, Plus, Redo2, Save, Sun, Undo2 } from 'lucide-react';
 import { buildPreviewContent } from '../../export/previewContent';
 import { Player } from '../../player/Player';
 import { ProgressTracker } from '../../player/tracker';
 import { newId, nowIso } from '../../shared/ids';
-import { annotationLayer, DEFAULT_SURFACE_LAYER_NAME, LIMITS, quizOutline, SURFACE_LAYER_ID, type Annotation, type AnnotationAnchor, type LayerTransform } from '../../shared/types';
+import { annotationLayer, DEFAULT_SURFACE_LAYER_NAME, LIMITS, listViewOf, MAX_REGION_OUTLINES, quizOutline, SURFACE_LAYER_ID, type Annotation, type AnnotationAnchor, type LayerTransform } from '../../shared/types';
 import { DissectionSlider } from '../../ui/DissectionSlider';
 import { AnnotationList } from '../../ui/AnnotationPanel';
 import { useFullscreen } from '../../ui/hooks';
@@ -59,6 +59,8 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
   const [announce, setAnnounce] = useState('');
   /** While drawing an answer area: whose, whether it adds to the existing outlines, whether the annotation was just added, and whether drags move the camera instead. */
   const [draw, setDraw] = useState<{ id: string; add: boolean; isNew: boolean; moveView: boolean } | null>(null);
+  /** Just after an answer area is drawn: the annotation, so the next steps (add another area, set the list view) are offered. */
+  const [afterDraw, setAfterDraw] = useState<string | null>(null);
 
   // Dissection layers: the layer asked for, the one the viewer shows (lags while loading), alignment aids.
   const [activeLayer, setActiveLayer] = useState(SURFACE_LAYER_ID);
@@ -179,9 +181,10 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
       const now = nowIso();
       // The marker sits on the layer being shown (its anchor refers to that layer's model file).
       const layerId = viewerRef.current?.getActiveLayer() ?? SURFACE_LAYER_ID;
-      // The quiz shows the structure from the view it was added in, not the (often zoomed-in) view its area is drawn in.
-      const quizView = viewerRef.current?.getCameraView();
-      const a: Annotation = { id: newId('ann'), label: `New annotation ${model.annotations.length + 1}`, description: '', category: '', link: null, required: true, anchor, ...(quizView ? { quizView } : {}), ...(layerId !== SURFACE_LAYER_ID ? { layerId } : {}), createdAt: now, updatedAt: now };
+      // Both saved views start as the view it was added in: drawing its answer area replaces the quiz view (so the
+      // outline lines up), and the list view can be set separately.
+      const view = viewerRef.current?.getCameraView();
+      const a: Annotation = { id: newId('ann'), label: `New annotation ${model.annotations.length + 1}`, description: '', category: '', link: null, required: true, anchor, ...(view ? { quizView: view, listView: view } : {}), ...(layerId !== SURFACE_LAYER_ID ? { layerId } : {}), createdAt: now, updatedAt: now };
       // Typing the first label straight after creating merges into the creation step, so one Undo removes it.
       history.commit([...model.annotations, a], `${a.id}:label`);
       setSelectedId(a.id);
@@ -210,6 +213,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
 
   const startDraw = (add: boolean) => {
     if (!selectedId) return;
+    setAfterDraw(null);
     if (mode === 'draw' && draw?.id === selectedId) return endDraw();
     const first = add ? annotations.find((x) => x.id === selectedId)?.region?.outlines[0] : undefined;
     // Further areas are drawn in the first area's view (locked), so they share its eye and hidden structures.
@@ -234,12 +238,15 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
     if (!outline) return void toast.info('That loop was too small. Drag all the way around the edge of the structure.');
     const outlines = draw.add && target.region ? [...target.region.outlines, outline] : [outline];
     const region = { outlines };
-    history.commit(patchAnnotation(model.annotations, target.id, { region }));
+    // The first area's view becomes the quiz view, so the quiz shows the structure exactly as it was drawn around.
+    const quizView = draw.add ? null : outline.view ?? v.getCameraView();
+    history.commit(patchAnnotation(model.annotations, target.id, quizView ? { region, quizView } : { region }));
     if (!v.regionContainsPoint(region, target.anchor, 0)) toast.info('The marker is outside the area you drew. Check that you drew around the right structure, or reposition the marker.');
     else toast.ok(draw.add ? `Area added: a click in any of the ${outlines.length} areas counts.` : 'Quiz answer area saved.');
-    setAnnounce('Quiz answer area saved.');
+    setAnnounce('Quiz answer area saved. Add another area, or move the model to the view students see when they choose this annotation in the list and set it.');
     const wasNew = draw.isNew;
     endDraw();
+    setAfterDraw(target.id);
     if (wasNew) requestAnimationFrame(() => { labelRef.current?.focus(); labelRef.current?.select(); });
   };
 
@@ -295,6 +302,7 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
 
   const select = (id: string | null, fromList = false) => {
     setSelectedId(id);
+    if (id !== afterDraw) setAfterDraw(null);
     if (mode === 'move' || (mode === 'draw' && draw?.id !== id)) {
       setMode('view');
       setDraw(null);
@@ -309,6 +317,14 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
         setActiveLayer(layer);
       } else if (!showDrawingView(id) && fromList) viewerRef.current?.ensureMarkerVisible(id);
     }
+  };
+
+  const setListView = (id: string) => {
+    const listView = viewerRef.current?.getCameraView();
+    if (!model || !listView) return;
+    history.commit(patchAnnotation(model.annotations, id, { listView }), `${id}:listView`);
+    toast.ok('List view set to the current view.');
+    setAnnounce('List view set to the current view.');
   };
 
   const showLayer = (id: string) => {
@@ -534,13 +550,24 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
           {mode === 'draw' && draw && (
             <div className="ws-banner" role="status" data-testid="draw-banner">
               <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : draw.add ? `Draw around another area of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”` : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
-              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : draw.add ? 'The view is fixed to the one the first area was drawn in. Press and drag one loop: a click in any area counts as correct.' : 'Press and drag one loop around the structure: inside it becomes the answer area. You can zoom in with the wheel to draw accurately: students see the structure from its quiz view, saved when the annotation was added.'}</span>
+              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : draw.add ? 'The view is fixed to the one the first area was drawn in. Press and drag one loop: a click in any area counts as correct.' : 'Press and drag one loop around the structure: inside it becomes the answer area. The view you draw in becomes the quiz view, so students see the outline from exactly here in the quiz. Use “Move the view” to rotate or zoom first.'}</span>
               <span className="btn-row">
                 {!draw.add && <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>}
                 <button type="button" className="btn btn--sm" onClick={() => { const wasNew = draw.isNew; endDraw(); if (wasNew) labelRef.current?.focus(); }} data-testid="draw-skip">{draw.isNew ? 'Skip for now' : 'Cancel'}</button>
               </span>
             </div>
           )}
+          {mode !== 'draw' && afterDraw && afterDraw === selectedId && selected?.region?.outlines.length ? (
+            <div className="ws-banner" role="status" data-testid="after-draw-banner">
+              <strong>Answer area saved for “{selected.label || 'the structure'}”</strong>
+              <span>This view is now its quiz view. Add another area if the structure appears more than once, or rotate and move the model to the view students should see when they choose this annotation in the Annotations list (outside the quiz), then set that view.</span>
+              <span className="btn-row">
+                <button type="button" className="btn btn--sm" disabled={selected.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => startDraw(true)} data-testid="after-draw-add"><Plus /> Add another area</button>
+                <button type="button" className="btn btn--sm" onClick={() => { setListView(selected.id); setAfterDraw(null); }} data-testid="after-draw-set-list-view"><Camera /> Set list view</button>
+                <button type="button" className="btn btn--sm" onClick={() => setAfterDraw(null)} data-testid="after-draw-done">Done</button>
+              </span>
+            </div>
+          ) : null}
           <p className="sr-only" role="status" aria-live="polite">{announce}</p>
         </div>
 
@@ -592,8 +619,8 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                       const quizView = viewerRef.current?.getCameraView();
                       if (!quizView) return;
                       history.commit(patchAnnotation(model.annotations, selected.id, { quizView }), `${selected.id}:quizView`);
-                      toast.ok('Student view set to the current view.');
-                      setAnnounce('Student view set to the current view.');
+                      toast.ok('Quiz view set to the current view.');
+                      setAnnounce('Quiz view set to the current view.');
                     }}
                     onShowQuizView={() => {
                       const v = viewerRef.current;
@@ -601,6 +628,12 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                       if (o) v?.showOutlineView(o, true);
                       else if (selected.quizView) v?.applyView(selected.quizView, { animate: true, preserveFraming: true });
                     }}
+                    onSetListView={() => setListView(selected.id)}
+                    onShowListView={() => {
+                      const view = listViewOf(selected);
+                      if (view) viewerRef.current?.applyView(view, { animate: true, preserveFraming: true });
+                    }}
+                    onClearListView={() => history.commit(patchAnnotation(model.annotations, selected.id, { listView: null }), `${selected.id}:listView`)}
                     drawing={mode === 'draw' && draw?.id === selected.id}
                     onDrawRegion={startDraw}
                   />

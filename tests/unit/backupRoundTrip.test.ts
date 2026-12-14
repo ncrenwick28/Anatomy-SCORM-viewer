@@ -49,6 +49,7 @@ const annotation = (id: string, layerId: string): Full<Annotation> => ({
   },
   region: { outlines: [outline(2), outline(-2)] },
   quizView: camera(3),
+  listView: camera(5),
   layerId,
   createdAt: t0,
   updatedAt: t1,
