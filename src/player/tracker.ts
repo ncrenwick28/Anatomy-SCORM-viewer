@@ -76,6 +76,11 @@ export class ProgressTracker {
   private progress: Progress = emptyProgress();
   private completed = false;
   private completionWritten = false;
+  /**
+   * A completion score (score.raw 100 of 0..100) still has to reach the LMS. Some LMSs, notably Canvas's SCORM tool,
+   * only put a SCORM 1.2 activity in the gradebook when it reports a score, so completion alone is not enough there.
+   */
+  private needsCompletionScore = false;
   /** lesson_status 'incomplete' still has to reach the LMS (retried by save() until it does). */
   private needsIncomplete = false;
   private resumed = false;
@@ -184,6 +189,8 @@ export class ProgressTracker {
     if (status === 'completed' || status === 'passed') {
       this.completed = true;
       this.completionWritten = true;
+      // Attempts completed by an older version of the package never sent a score: add it now.
+      this.needsCompletionScore = this.mode === 'lms' && !(client.get('cmi.core.score.raw') ?? '').trim();
     }
     const entry = (client.get('cmi.core.entry') ?? '').toLowerCase();
     const raw = client.get('cmi.suspend_data');
@@ -388,6 +395,13 @@ export class ProgressTracker {
     ok = this.write('cmi.suspend_data', encodeProgress(this.content.contentHash, this.codecModels, this.progress)) && ok;
     if (this.progress.lastModelId) ok = this.write('cmi.core.lesson_location', this.progress.lastModelId.slice(0, ID_LIMIT)) && ok;
     ok = this.write('cmi.core.session_time', formatScorm12Time(this.sessionTimeMs())) && ok;
+    if (this.completed && (!this.completionWritten || this.needsCompletionScore)) {
+      // Score first, then status: an LMS that grades on the status change then already has the score.
+      const scored =
+        this.write('cmi.core.score.min', '0') && this.write('cmi.core.score.max', '100') && this.write('cmi.core.score.raw', '100');
+      if (scored) this.needsCompletionScore = false;
+      else ok = false;
+    }
     if (this.completed && !this.completionWritten) {
       if (this.write('cmi.core.lesson_status', 'completed')) this.completionWritten = true;
       else ok = false;

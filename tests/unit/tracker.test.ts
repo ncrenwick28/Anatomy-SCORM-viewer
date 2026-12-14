@@ -97,6 +97,34 @@ describe('ProgressTracker with an LMS', () => {
     expect(api.cmi.suspend_data.length).toBeLessThanOrEqual(4096);
       });
 
+  it('reports a score of 100 (of 0..100) with completion and no score before it, so Canvas can grade it', () => {
+    const api = asApi(lms());
+    const t = new ProgressTracker(content('open-all'), { api, storage: null });
+    t.start();
+    t.openModel('m1');
+    vi.advanceTimersByTime(2000);
+    expect(api.writes['cmi.core.score.raw']).toBeUndefined();
+    t.openModel('m2');
+    expect(api.cmi.core.lesson_status).toBe('completed');
+    expect(api.writes['cmi.core.score.raw']).toBe('100');
+    expect(api.writes['cmi.core.score.min']).toBe('0');
+    expect(api.writes['cmi.core.score.max']).toBe('100');
+    expect(api.rejected).toEqual([]);
+  });
+
+  it('adds the missing score to an attempt completed before scores were sent, and leaves an existing score alone', () => {
+    const old = asApi(lms({ lesson_status: 'completed', entry: 'resume' }));
+    new ProgressTracker(content('open-all'), { api: old, storage: null }).start();
+    vi.advanceTimersByTime(2000);
+    expect(old.writes['cmi.core.score.raw']).toBe('100');
+    expect(old.cmi.core.lesson_status).toBe('completed');
+    const scored = asApi(lms({ lesson_status: 'completed', entry: 'resume' }));
+    scored.cmi.core.score.raw = '100';
+    new ProgressTracker(content('open-all'), { api: scored, storage: null }).start();
+    vi.advanceTimersByTime(2000);
+    expect(scored.writes['cmi.core.score.raw']).toBeUndefined();
+  });
+
   it('annotation rule needs every required annotation viewed; viewing does not complete early', () => {
     const api = asApi(lms());
     const t = new ProgressTracker(content('open-all-and-annotations'), { api, storage: null });
