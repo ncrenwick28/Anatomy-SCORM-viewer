@@ -7,7 +7,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { insideWithAllowance, pointInPolygon, projectToOutline, simplifyOutline, type Pt } from '../shared/region';
 import type { Annotation, AnnotationAnchor, AnswerRegion, BackgroundSetting, CameraView, LayerTransform, LightingSettings, RegionOutline, Vec3 } from '../shared/types';
 import { DEFAULT_BACKGROUND, DEFAULT_LIGHTING, SURFACE_LAYER_ID } from '../shared/types';
-import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, frameBox } from './framing';
+import { DEFAULT_FOV, DEFAULT_VIEW_DIRECTION, fitFov, frameBox } from './framing';
 import { applyGradeToModel, createGradeUniforms, gradeOf, updateGradeUniforms } from './colorGrade';
 import { disposeModel, loadModelSource } from './loader';
 import { RegionFill } from './regionFill';
@@ -81,6 +81,8 @@ export class ViewerCore {
   private structure: StructureNode[] = [];
   private initialView: CameraView | null = null;
   private defaultView: CameraView | null = null;
+  /** Field of view and viewport shape of the last saved view applied; the field of view is refitted from it on resize. */
+  private frameRef: { fov: number; aspect: number } | null = null;
   private lighting: LightingSettings = { ...DEFAULT_LIGHTING };
   private readonly grade = createGradeUniforms();
   private background: BackgroundSetting = { ...DEFAULT_BACKGROUND };
@@ -558,19 +560,18 @@ export class ViewerCore {
   }
 
   /**
-   * Moves the camera to a saved view. When this screen is narrower than the one the view was saved on
-   * the camera backs off so the same width of the model remains visible ("preserveFraming").
+   * Moves the camera to a saved view. The camera goes exactly where the view was saved (so anything laid over
+   * the model from that eye, such as a drawn answer area, stays lined up). With "preserveFraming" the field of
+   * view then follows this viewport's shape so that everything the author saw stays in view and the model
+   * fills the screen the way it did for them, also when the viewport is resized later.
    */
   applyView(view: CameraView, opts: { animate?: boolean; preserveFraming?: boolean } = {}): void {
     const { animate = false, preserveFraming = true } = opts;
     const target = new THREE.Vector3(...view.target);
     const pos = new THREE.Vector3(...view.position);
-    if (preserveFraming && view.aspect > this.camera.aspect + 1e-3) {
-      const factor = Math.min(view.aspect / this.camera.aspect, 3);
-      pos.sub(target).multiplyScalar(factor).add(target);
-    }
+    this.frameRef = preserveFraming ? { fov: view.fov, aspect: view.aspect } : null;
     this.camera.up.set(...view.up);
-    this.camera.fov = view.fov;
+    this.camera.fov = this.frameRef ? fitFov(this.frameRef, this.camera.aspect) : view.fov;
     this.camera.zoom = view.zoom;
     this.camera.updateProjectionMatrix();
     this.flyTo(pos, target, animate && !reducedMotion() ? 550 : 0);
@@ -1495,6 +1496,7 @@ export class ViewerCore {
     this.height = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    if (this.frameRef) this.camera.fov = fitFov(this.frameRef, this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.regionMaterials.forEach((m) => m.resolution.set(w, h));
     this.markDirty(true);
@@ -1674,9 +1676,8 @@ export class ViewerCore {
       if (view) {
         const target = new THREE.Vector3(...view.target);
         const pos = new THREE.Vector3(...view.position);
-        if (view.aspect > this.camera.aspect + 1e-3) pos.sub(target).multiplyScalar(Math.min(view.aspect / this.camera.aspect, 3)).add(target);
         this.camera.up.set(...view.up);
-        this.camera.fov = view.fov;
+        this.camera.fov = fitFov(view, this.camera.aspect);
         this.camera.zoom = view.zoom;
         this.camera.position.copy(pos);
         this.controls.target.copy(target);
