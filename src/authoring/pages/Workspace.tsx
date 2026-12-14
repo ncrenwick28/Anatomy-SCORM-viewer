@@ -8,6 +8,7 @@ import { newId, nowIso } from '../../shared/ids';
 import { annotationLayer, DEFAULT_SURFACE_LAYER_NAME, LIMITS, listViewOf, MAX_REGION_OUTLINES, quizOutline, SURFACE_LAYER_ID, type Annotation, type AnnotationAnchor, type LayerTransform } from '../../shared/types';
 import { DissectionSlider } from '../../ui/DissectionSlider';
 import { AnnotationList } from '../../ui/AnnotationPanel';
+import { moveItem } from '../../shared/reorder';
 import { useFullscreen } from '../../ui/hooks';
 import { StructurePanel } from '../../ui/StructurePanel';
 import { Viewport, type ViewportLayer } from '../../ui/Viewport';
@@ -590,6 +591,13 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
                   onSelect={(id) => select(id, true)}
                   states={states}
                   idPrefix="ws-ann"
+                  onMove={(id, to) => {
+                    const from = model.annotations.findIndex((a) => a.id === id);
+                    if (from < 0 || from === to) return;
+                    updateModel(model.id, (m) => ({ ...m, annotations: moveItem(m.annotations, m.annotations.findIndex((a) => a.id === id), to) }));
+                    const a = model.annotations[from]!;
+                    setAnnounce(`${a.label || 'Annotation'} moved to position ${to + 1} of ${model.annotations.length}.`);
+                  }}
                   empty={
                     <div className="ann-empty-state">
                       <MapPin size={28} aria-hidden="true" />

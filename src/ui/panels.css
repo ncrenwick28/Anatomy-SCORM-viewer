@@ -11,6 +11,22 @@
   background: transparent; text-align: left; cursor: pointer; min-height: 46px;
 }
 .ann-item:hover { background: var(--surface-2); }
+/* Reorderable list (authoring): grip, row button, move buttons side by side. */
+.ann-items--reorder .ann-row { display: flex; align-items: center; gap: 2px; position: relative; border-radius: 10px; }
+.ann-items--reorder .ann-item { flex: 1; min-width: 0; }
+.ann-grip { flex: none; display: grid; place-items: center; width: 20px; height: 34px; color: var(--text-muted); cursor: grab; border-radius: 6px; }
+.ann-grip:hover { background: var(--surface-2); color: var(--text); }
+.ann-grip:active { cursor: grabbing; }
+.ann-move { flex: none; display: flex; flex-direction: column; gap: 2px; }
+.btn--icon.btn--xs { width: 26px; height: 21px; min-height: 0; padding: 0; border-radius: 6px; }
+.btn--xs svg { width: 14px; height: 14px; }
+.ann-row.is-dragging { opacity: 0.45; }
+.ann-row.is-drop-before::before, .ann-row.is-drop-after::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none;
+}
+.ann-row.is-drop-before::before { top: -3px; }
+.ann-row.is-drop-after::after { bottom: -3px; }
+.ann-reorder-off { margin: 0; font-size: 0.82rem; }
 .ann-item.is-selected { background: var(--accent-soft); border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
 .ann-num {
   flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--accent-contrast);
