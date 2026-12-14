@@ -42,14 +42,21 @@ test('quiz answer areas: draw around a structure after placing a marker, then ju
   await page.getByTestId('add-at-centre').click();
   await expect(page.getByTestId('draw-banner')).toContainText('Draw around the edge');
   await expect(page.getByTestId('region-draw-layer')).toBeVisible();
+  // The drawing prompt sits above the model, never over it, and marker names and the toolbar are hidden while drawing.
+  {
+    const banner = (await page.getByTestId('draw-banner').boundingBox())!;
+    const stage = (await page.locator('.ws-stage').boundingBox())!;
+    expect(banner.y + banner.height).toBeLessThanOrEqual(stage.y);
+    await expect(page.locator('.ws-stage .av-marker__label:visible')).toHaveCount(0);
+    await expect(page.getByTestId('add-annotation')).toBeHidden();
+  }
 
   // A stroke that encloses nothing is refused and drawing continues.
   const box = (await page.locator('.ws-stage canvas').boundingBox())!;
   await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 8 });
-  // The banner and the view controls get out of the way while the pointer is down...
-  await expect(page.getByTestId('draw-banner')).toBeHidden();
+  // The view controls get out of the way while the pointer is down...
   await expect(page.getByRole('button', { name: 'Reset view' })).toBeHidden();
   await page.mouse.up();
   // ...and come back on release.
