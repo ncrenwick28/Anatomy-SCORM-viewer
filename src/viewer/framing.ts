@@ -51,3 +51,18 @@ export function frameBox(box: THREE.Box3, direction: THREE.Vector3, fov: number,
 
 export const DEFAULT_FOV = 40;
 export const DEFAULT_VIEW_DIRECTION = new THREE.Vector3(0.32, 0.2, 1);
+
+/** Widest vertical field of view a saved view is ever stretched to (a very tall, narrow viewport). */
+const MAX_FIT_FOV = 150;
+
+/**
+ * Vertical field of view that shows everything a saved view showed (`ref.fov` vertically on a viewport of
+ * `ref.aspect`) on a viewport of `aspect`, from the same camera position. On a viewport of the same shape or
+ * wider it is the saved field of view itself; on a narrower one it widens until the saved width fits. The
+ * camera never moves, so the picture is the author's picture scaled to fit, with no change of perspective.
+ */
+export function fitFov(ref: { fov: number; aspect: number }, aspect: number): number {
+  if (!(aspect > 0) || !(ref.aspect > 0) || aspect >= ref.aspect) return ref.fov;
+  const half = Math.atan((Math.tan(THREE.MathUtils.degToRad(ref.fov / 2)) * ref.aspect) / aspect);
+  return Math.min(THREE.MathUtils.radToDeg(half * 2), MAX_FIT_FOV);
+}

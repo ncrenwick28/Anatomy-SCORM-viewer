@@ -311,10 +311,11 @@ test.describe.serial('SCORM package: build in the authoring app, then test the e
       const a = dir(saved);
       const b = dir(dbg.camera);
       for (let i = 0; i < 3; i++) expect(b.n[i]).toBeCloseTo(a.n[i], 3);
-      expect(dbg.camera.fov).toBeCloseTo(saved.fov, 3);
-      // Distance only differs by the documented aspect-ratio compensation
-      const factor = Math.min(Math.max(1, saved.aspect / dbg.camera.aspect), 3);
-      expect(b.len / a.len).toBeCloseTo(factor, 2);
+      // Same camera position; only the field of view widens on a narrower viewport so the saved framing fits
+      expect(b.len / a.len).toBeCloseTo(1, 3);
+      const half = (deg: number) => Math.tan((deg * Math.PI) / 360);
+      const wantTan = half(saved.fov) * Math.max(1, saved.aspect / dbg.camera.aspect);
+      expect(half(dbg.camera.fov)).toBeCloseTo(wantTan, 3);
       // Annotation world positions are identical to the authoring app's
       for (const [annId, world] of Object.entries(snapshot.world[id])) {
         expect(dbg.annotationWorld[annId], annId).toBeTruthy();
