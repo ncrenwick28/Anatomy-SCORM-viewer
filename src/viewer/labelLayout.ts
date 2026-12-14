@@ -1,15 +1,16 @@
 /**
- * Places annotation tags (the numbered badge, and for the selected annotation its name) away from the
- * point they label, joined to it by a leader line, so the tag does not sit on the structure itself.
+ * Places annotation name labels away from the point they label, joined to it by a leader line, so the
+ * label does not sit on the structure itself.
  *
  * Pure screen-space geometry so it can be unit tested. Each frame the viewer passes the anchors and the
  * screen rectangles of the visible meshes; the layout greedily places tags (selected first) at the
- * cheapest of a ring of candidate angles and lengths, scoring:
- *  - overlap with tags already placed, other anchor dots and leader lines (strongly avoided),
+ * cheapest of a ring of candidate angles and lengths. Items marked `reserve` (the selected annotation) are
+ * placed first and block later ones; the rest (a label previewed on hover or focus) only avoid those. Scoring:
+ *  - overlap with labels already reserved, other anchor dots and leader lines (strongly avoided),
  *  - running off the viewport or under buttons and toolbars drawn over it,
- *  - how much of the tag covers the model (so tags drift out to empty background where there is room),
+ *  - how much of the label covers the model (so tags drift out to empty background where there is room),
  *  - a small cost for longer lines and for turning away from "outwards from the model's centre",
- *  - a bonus for keeping last frame's slot, so tags do not flicker from side to side while the model turns.
+ *  - a bonus for keeping last frame's slot, so labels do not flicker from side to side while the model turns.
  */
 
 export interface Rect {
@@ -24,24 +25,21 @@ export interface LayoutItem {
   /** Anchor (the point on the structure), in viewport pixels. */
   x: number;
   y: number;
-  /** Width of the name shown beside the badge (0 when only the number shows). */
-  labelWidth: number;
-  /** Placed first and weighs covering the model more. */
-  selected: boolean;
+  /** Size of the label box. */
+  width: number;
+  height: number;
+  /** Placed first, blocks the labels after it and weighs covering the model more. */
+  reserve: boolean;
 }
 
-export type TagSide = 'left' | 'right';
-
 export interface Placement {
-  /** Centre of the numbered badge. */
-  bx: number;
-  by: number;
-  /** Which side of the badge the name grows to. */
-  side: TagSide;
-  /** Where the leader line ends (the badge's edge). */
+  /** Centre of the label box. */
+  cx: number;
+  cy: number;
+  /** Where the leader line ends (the label's edge). */
   lx: number;
   ly: number;
-  /** The tag's whole box (badge plus name). */
+  /** The label's box. */
   rect: Rect;
   /** Candidate slot, kept between frames for stability. */
   slot: number;
@@ -52,20 +50,18 @@ export interface LayoutOptions {
   height: number;
   /** Screen rectangles of the visible model parts. */
   obstacles: Rect[];
+  /** More dots to keep labels off (e.g. clusters), which get no label themselves. */
+  dots?: LayoutItem[];
   /** Slots chosen last frame, by key. */
   previous?: Map<string, number>;
   /** Screen rectangles of buttons and toolbars drawn over the viewport, which would hide a tag. */
   ui?: Rect[];
 }
 
-/** Badge radius in pixels. */
-export const BADGE_R = 11;
-const LABEL_GAP = 5;
-const LABEL_H = 26;
 const CELL = 10;
 
 const ANGLE_OFFSETS = [0, 22, -22, 45, -45, 70, -70, 95, -95, 125, -125, 155, -155, 180].map((d) => (d * Math.PI) / 180);
-const LENGTHS = [30, 52, 80, 115];
+const LENGTHS = [28, 48, 74, 108];
 
 /** Coverage of the screen by the model, on a coarse grid with a summed-area table for O(1) rectangle queries. */
 export class Coverage {
@@ -132,15 +128,6 @@ export class Coverage {
   }
 }
 
-function tagRect(bx: number, by: number, side: TagSide, labelWidth: number): Rect {
-  const pad = 3;
-  if (!labelWidth) return { x0: bx - BADGE_R - pad, y0: by - BADGE_R - pad, x1: bx + BADGE_R + pad, y1: by + BADGE_R + pad };
-  const h = Math.max(BADGE_R * 2, LABEL_H) / 2 + pad;
-  return side === 'right'
-    ? { x0: bx - BADGE_R - pad, y0: by - h, x1: bx + BADGE_R + LABEL_GAP + labelWidth + pad, y1: by + h }
-    : { x0: bx - BADGE_R - LABEL_GAP - labelWidth - pad, y0: by - h, x1: bx + BADGE_R + pad, y1: by + h };
-}
-
 function overlapArea(a: Rect, b: Rect): number {
   const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
   const h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
@@ -176,13 +163,14 @@ function pointSegmentDistance(px: number, py: number, ax: number, ay: number, bx
 export function layoutTags(items: LayoutItem[], opts: LayoutOptions): Map<string, Placement> {
   const { width, height, previous } = opts;
   const ui = opts.ui ?? [];
+  const anchors = items.concat(opts.dots ?? []);
   const coverage = new Coverage(width, height, opts.obstacles);
   const centre = coverage.centre ?? { x: width / 2, y: height / 2 };
   // Shorter lines on small viewports (phones), longer on large ones.
   const scale = Math.max(0.65, Math.min(1.15, Math.min(width, height) / 620));
   const lengths = LENGTHS.map((l) => l * scale);
 
-  const order = [...items].sort((a, b) => Number(b.selected) - Number(a.selected));
+  const order = [...items].sort((a, b) => Number(b.reserve) - Number(a.reserve));
   const placedRects: Rect[] = [];
   const placedLines: [number, number, number, number][] = [];
   const out = new Map<string, Placement>();
@@ -197,19 +185,21 @@ export function layoutTags(items: LayoutItem[], opts: LayoutOptions): Map<string
       const ang = base + ANGLE_OFFSETS[ai];
       const dx = Math.cos(ang);
       const dy = Math.sin(ang);
-      const side: TagSide = dx < -0.2 ? 'left' : dx > 0.2 ? 'right' : it.x < centre.x ? 'left' : 'right';
+      // Distance from the label's centre to its edge along the line, so the line ends on the label's border.
+      const edge = Math.min(Math.abs(dx) > 1e-6 ? it.width / 2 / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-6 ? it.height / 2 / Math.abs(dy) : Infinity);
       for (let li = 0; li < lengths.length; li++) {
         const slot = ai * lengths.length + li;
         const len = lengths[li];
-        const bx = it.x + dx * (len + BADGE_R);
-        const by = it.y + dy * (len + BADGE_R);
+        const cx = it.x + dx * (len + edge);
+        const cy = it.y + dy * (len + edge);
         const lx = it.x + dx * len;
         const ly = it.y + dy * len;
-        const rect = tagRect(bx, by, side, it.labelWidth);
+        const pad = 3;
+        const rect = { x0: cx - it.width / 2 - pad, y0: cy - it.height / 2 - pad, x1: cx + it.width / 2 + pad, y1: cy + it.height / 2 + pad };
         let cost = len * 0.35 + Math.abs(ANGLE_OFFSETS[ai]) * 14;
         if (rect.x0 < 2 || rect.y0 < 2 || rect.x1 > width - 2 || rect.y1 > height - 2) cost += 3000;
         for (const u of ui) if (overlapArea(rect, u) > 0) cost += 1500;
-        cost += coverage.fraction(rect) * (it.selected ? 140 : 70);
+        cost += coverage.fraction(rect) * (it.reserve ? 140 : 70);
         for (const r of placedRects) {
           const a = overlapArea(rect, r);
           if (a > 0) cost += 900 + a;
@@ -220,7 +210,7 @@ export function layoutTags(items: LayoutItem[], opts: LayoutOptions): Map<string
           // a tag sitting on another annotation's leader line hides where it points
           if (segmentRectHit(l[0], l[1], l[2], l[3], rect)) cost += 200;
         }
-        for (const o of items) {
+        for (const o of anchors) {
           if (o === it) continue;
           if (o.x > rect.x0 - 7 && o.x < rect.x1 + 7 && o.y > rect.y0 - 7 && o.y < rect.y1 + 7) cost += 350;
           else if (pointSegmentDistance(o.x, o.y, it.x, it.y, lx, ly) < 7) cost += 180;
@@ -228,14 +218,16 @@ export function layoutTags(items: LayoutItem[], opts: LayoutOptions): Map<string
         if (slot === prevSlot) cost -= 30;
         if (cost < bestCost) {
           bestCost = cost;
-          best = { bx, by, side, lx, ly, rect, slot };
+          best = { cx, cy, lx, ly, rect, slot };
         }
       }
     }
     if (best) {
       out.set(it.key, best);
-      placedRects.push(best.rect);
-      placedLines.push([it.x, it.y, best.lx, best.ly]);
+      if (it.reserve) {
+        placedRects.push(best.rect);
+        placedLines.push([it.x, it.y, best.lx, best.ly]);
+      }
     }
   }
   return out;

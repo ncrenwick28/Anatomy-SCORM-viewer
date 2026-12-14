@@ -29,53 +29,43 @@
 .av-viewer canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--av-accent), inset 0 0 0 5px #fff; }
 
 .av-markers { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
-/* The button sits on the annotated point. Its own box is just the dot's hit area; the tag is placed away from
-   the point (by MarkerLayer) and joined to it with a leader line, so nothing large covers the structure. */
+/* The button sits on the annotated point and shows only a small see-through dot, so the structure stays visible.
+   Selecting it (or hovering / focusing it, as a preview) draws a leader line out to a label with the structure's
+   name, placed by MarkerLayer off the model. */
 .av-marker {
-  position: absolute; left: 0; top: 0; width: 22px; height: 22px; padding: 0; margin: -11px 0 0 -11px;
+  position: absolute; left: 0; top: 0; width: 28px; height: 28px; padding: 0; margin: -14px 0 0 -14px;
   border: 0; background: none; pointer-events: auto; font: inherit; color: inherit; cursor: pointer;
 }
 .av-marker:focus-visible { outline: none; }
 .av-marker__dot {
-  position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; box-sizing: border-box;
-  border-radius: 50%; background: rgba(11, 110, 138, 0.55); background: color-mix(in srgb, var(--av-accent) 55%, transparent);
-  border: 1.5px solid rgba(255, 255, 255, 0.95); box-shadow: 0 0 0 1px rgba(10, 20, 28, 0.55);
+  position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; box-sizing: border-box;
+  border-radius: 50%; background: rgba(11, 110, 138, 0.6); background: color-mix(in srgb, var(--av-accent) 60%, transparent);
+  border: 2px solid rgba(255, 255, 255, 0.95); box-shadow: 0 0 0 1px rgba(10, 20, 28, 0.55), 0 1px 4px rgba(10, 20, 28, 0.3);
   transition: transform 0.12s ease;
 }
+.av-marker:hover .av-marker__dot { transform: scale(1.25); }
+.av-marker:focus-visible .av-marker__dot { box-shadow: 0 0 0 2px #fff, 0 0 0 4.5px var(--av-accent); }
 .av-marker__line {
-  position: absolute; left: 50%; top: 50%; height: 1.5px; margin-top: -0.75px; transform-origin: 0 50%;
+  display: none; position: absolute; left: 50%; top: 50%; height: 1.5px; margin-top: -0.75px; transform-origin: 0 50%;
   background: rgba(255, 255, 255, 0.95); box-shadow: 0 0 0 0.75px rgba(10, 20, 28, 0.6); pointer-events: none;
 }
-.av-marker__tag {
-  position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: auto;
-}
-.av-marker__num {
-  position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; box-sizing: border-box;
-  display: grid; place-items: center; border-radius: 50%;
-  background: var(--av-accent); color: var(--av-accent-contrast);
-  border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(10, 20, 28, 0.6), 0 2px 6px rgba(10, 20, 28, 0.3);
-  font: 700 11.5px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  transition: transform 0.12s ease;
-}
-.av-marker:hover .av-marker__num, .av-marker:hover .av-marker__dot { transform: scale(1.12); }
-.av-marker:hover { z-index: 4 !important; }
-.av-marker:focus-visible .av-marker__num { box-shadow: 0 0 0 2px #fff, 0 0 0 5px var(--av-accent); }
-.av-marker:focus-visible .av-marker__dot { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--av-accent); }
 .av-marker__label {
-  display: none; position: absolute; left: 16px; top: -13px; max-width: min(240px, 50vw); box-sizing: border-box;
-  padding: 5px 10px; border-radius: 7px; background: rgba(12, 22, 30, 0.94); color: #fff;
-  font: 600 13px/16px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  display: none; position: absolute; left: 50%; top: 50%; height: 28px; box-sizing: border-box;
+  padding: 0 11px; border-radius: 8px; background: rgba(12, 22, 30, 0.94); color: #fff;
+  font: 600 13px/28px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; text-align: center;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
-  pointer-events: none;
+  pointer-events: auto;
 }
-.av-marker--left .av-marker__label { left: auto; right: 16px; }
-.av-marker:hover .av-marker__label,
-.av-marker:focus-visible .av-marker__label,
-.av-marker--selected .av-marker__label { display: block; }
+.av-marker:hover, .av-marker:focus-visible { z-index: 4 !important; }
+.av-marker:hover .av-marker__line, .av-marker:focus-visible .av-marker__line, .av-marker--selected .av-marker__line,
+.av-marker:hover .av-marker__label, .av-marker:focus-visible .av-marker__label, .av-marker--selected .av-marker__label { display: block; }
+/* A hover preview is lighter than the selected label. */
+.av-marker:not(.av-marker--selected):hover .av-marker__label,
+.av-marker:not(.av-marker--selected):focus-visible .av-marker__label { background: rgba(12, 22, 30, 0.82); }
 
 .av-marker--selected .av-marker__dot {
-  width: 12px; height: 12px; margin: -6px 0 0 -6px;
-  background: rgba(255, 210, 63, 0.7); border: 2px solid #fff; box-shadow: 0 0 0 1.5px #1a1400;
+  width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  background: rgba(255, 210, 63, 0.75); border: 2px solid #fff; box-shadow: 0 0 0 1.5px #1a1400;
 }
 .av-marker--selected .av-marker__dot::after {
   content: ''; position: absolute; inset: -7px; border-radius: 50%;
@@ -83,19 +73,23 @@
 }
 @keyframes av-pulse { 0% { transform: scale(0.6); opacity: 0.95; } 100% { transform: scale(1.5); opacity: 0; } }
 .av-marker--selected .av-marker__line { height: 2px; margin-top: -1px; background: #ffd23f; box-shadow: 0 0 0 1px #1a1400; }
-.av-marker--selected .av-marker__num {
-  background: #ffd23f; color: #1a1400; border: 2px solid #1a1400; box-shadow: 0 0 0 2px #fff, 0 3px 8px rgba(10, 20, 28, 0.45);
-}
+.av-marker--selected .av-marker__label { box-shadow: inset 0 0 0 2px #ffd23f, 0 3px 10px rgba(0, 0, 0, 0.35); }
 
-.av-marker--ghost .av-marker__dot { background: rgba(255, 255, 255, 0.35); border: 1.5px dashed var(--av-accent); box-shadow: none; }
+.av-marker--ghost .av-marker__dot { background: rgba(255, 255, 255, 0.35); border: 2px dashed var(--av-accent); box-shadow: none; }
 .av-marker--ghost .av-marker__line {
   background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.95) 0 4px, transparent 4px 7px); box-shadow: none;
   filter: drop-shadow(0 0 0.75px rgba(10, 20, 28, 0.8));
 }
-.av-marker--ghost .av-marker__num { background: rgba(255, 255, 255, 0.8); color: var(--av-accent); border: 1.5px dashed var(--av-accent); box-shadow: none; }
 .av-marker--ghost.av-marker--selected .av-marker__dot { background: rgba(255, 210, 63, 0.55); border: 2px dashed #1a1400; }
-.av-marker--ghost.av-marker--selected .av-marker__num { background: rgba(255, 210, 63, 0.9); color: #1a1400; border: 2px dashed #1a1400; }
-.av-marker--cluster .av-marker__num { border-radius: 8px; width: 28px; left: -14px; background: #1d2f3c; color: #fff; }
+.av-marker--ghost.av-marker--selected .av-marker__line { background: repeating-linear-gradient(90deg, #ffd23f 0 4px, transparent 4px 7px); }
+.av-marker--cluster .av-marker__dot { display: none; }
+.av-marker__count {
+  position: absolute; left: 50%; top: 50%; height: 20px; min-width: 24px; padding: 0 5px; box-sizing: border-box;
+  transform: translate(-50%, -50%); display: grid; place-items: center; border-radius: 10px;
+  background: rgba(29, 47, 60, 0.88); color: #fff; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(10, 20, 28, 0.5);
+  font: 700 11px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+.av-marker--cluster:focus-visible .av-marker__count { box-shadow: 0 0 0 2px #fff, 0 0 0 4.5px var(--av-accent); }
 .av-marker--selected { z-index: 3; }
 
 .av-cluster-pop {
@@ -142,7 +136,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .av-marker--selected .av-marker__dot::after { animation: none; opacity: 0.6; transform: scale(1.2); }
-  .av-marker__dot, .av-marker__num { transition: none; }
+  .av-marker__dot { transition: none; }
   .av-loading__bar--indeterminate > i { animation: none; width: 100%; opacity: 0.5; }
 }
 
