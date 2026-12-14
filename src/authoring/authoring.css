@@ -136,7 +136,9 @@
 .ws-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(360px, 29vw, 460px); gap: 14px; height: calc(100vh - var(--header-h) - 104px); min-height: 560px; }
 .ws-main.is-expanded { position: fixed; inset: 0; z-index: 500; height: 100vh; padding: 10px; background: var(--bg); }
 .ws-main:fullscreen { padding: 10px; background: var(--bg); height: 100vh; }
-.ws-stage { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid var(--border); min-height: 0; box-shadow: var(--shadow-sm); }
+.ws-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+.ws-banners { display: contents; }
+.ws-stage { flex: 1; position: relative; border-radius: 16px; overflow: hidden; border: 1px solid var(--border); min-height: 0; box-shadow: var(--shadow-sm); }
 .ws-stage .vp { height: 100%; }
 .ws-tools { position: absolute; z-index: 5; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 .ws-tools .btn { background: rgba(255, 255, 255, 0.95); box-shadow: 0 2px 8px rgba(20, 35, 46, 0.16); }
@@ -144,7 +146,7 @@
 .ws-tools .btn.is-on:not(.btn--primary), .ws-tools .btn[aria-pressed='true']:not(.btn--primary) { border-color: var(--accent); color: var(--accent-ink); background: #fff; }
 .ws-tools .btn--primary[aria-pressed='true'] { background: #0a4f63; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--accent); }
 .ws-banner {
-  position: absolute; z-index: 6; left: 50%; top: 58px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; max-width: calc(100% - 24px);
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
   padding: 10px 14px; border-radius: 12px; background: #14232e; color: #fff; box-shadow: var(--shadow-lg); font-size: 0.9rem;
 }
 .ws-banner span { opacity: 0.85; }
@@ -305,5 +307,7 @@ code { font: 0.86em ui-monospace, SFMono-Regular, Menlo, monospace; background: 
 .match-dot { position: absolute; z-index: 6; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1.5px rgba(10, 20, 28, 0.8); pointer-events: none; display: grid; place-items: center; font: 700 9px/1 system-ui, sans-serif; color: #fff; }
 .match-dot--surface { background: #e8590c; }
 .match-dot--layer { background: #1c7ed6; }
-/* While an answer area is being drawn, hide the banner and tools over the model; they return on release. */
-.ws-stage:has(.vp__draw[data-drawing]) :is(.ws-banner, .ws-tools) { visibility: hidden; }
+/* While an answer area is being drawn, keep the view clear: no toolbar, marker names, leader lines, cluster
+   counts or pop-ups over the model (the dots stay so the author can see where markers are). They return afterwards. */
+.ws-stage.is-drawing-area :is(.ws-tools, .av-marker__label, .av-marker__line, .av-marker__count, .av-cluster-pop) { display: none !important; }
+.ws-stage.is-drawing-area .av-marker--cluster .av-marker__dot { display: block; }

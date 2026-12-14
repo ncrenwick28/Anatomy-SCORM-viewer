@@ -439,7 +439,57 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
       </div>
 
       <div className="ws-main" ref={stageRef}>
-        <div className="ws-stage">
+        <div className="ws-col">
+        {/* Prompts for the current tool sit above the model, never over it, so they cannot cover where the author needs to click or draw. */}
+        <div className="ws-banners">
+          {(mode === 'place' || mode === 'move') && (
+            <div className="ws-banner" role="status" data-testid="mode-banner">
+              <strong>{mode === 'place' ? 'Click on the model to place the marker' : `Click the model to move “${selected?.label ?? 'the marker'}”`}</strong>
+              <span>Drag to rotate first if the spot is not visible. Press Esc to cancel.</span>
+              <button type="button" className="btn btn--sm" onClick={() => setMode('view')}>Cancel</button>
+            </div>
+          )}
+          {dragLayer && dragTool && (
+            <div className="ws-banner" role="status" data-testid="drag-banner">
+              <strong>Drag on the view to {dragTool === 'move' ? 'move' : dragTool === 'rotate' ? 'turn' : 'resize'} “{dragLayer.name}”</strong>
+              <span>Hold Shift to turn, Alt/Option to resize. Right-drag (or two-finger click and drag) turns the camera, scroll zooms.</span>
+              <span className="btn-row">
+                <LayerDragTools tool={dragTool} onTool={setDragTool} />
+                <button type="button" className="btn btn--sm" disabled={!dragUndo.current.length} onClick={undoDrag} data-testid="drag-undo">Undo</button>
+                <button type="button" className="btn btn--sm" onClick={() => setDragTool(null)} data-testid="drag-done">Done</button>
+              </span>
+            </div>
+          )}
+          {match && (
+            <div className="ws-banner" role="status" data-testid="match-banner">
+              <strong>{matchSide(match) === 'surface' ? `Point ${completePairs(match).length + 1}: click a landmark on the surface` : `Now click the same landmark on “${layers.find((l) => l.id === match.layerId)?.name ?? 'the layer'}”`}</strong>
+              <span>Rotate and zoom as needed; the view switches between the two models after each click.</span>
+              <button type="button" className="btn btn--sm" onClick={() => setMatch(null)}>Cancel</button>
+            </div>
+          )}
+          {mode === 'draw' && draw && (
+            <div className="ws-banner" role="status" data-testid="draw-banner">
+              <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : draw.add ? `Draw around another area of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”` : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
+              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : draw.add ? 'The view is fixed to the one the first area was drawn in. Press and drag one loop: a click in any area counts as correct.' : 'Press and drag one loop around the structure: inside it becomes the answer area. The view you draw in becomes the quiz view, so students see the outline from exactly here in the quiz. Use “Move the view” to rotate or zoom first.'}</span>
+              <span className="btn-row">
+                {!draw.add && <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>}
+                <button type="button" className="btn btn--sm" onClick={() => { const wasNew = draw.isNew; endDraw(); if (wasNew) labelRef.current?.focus(); }} data-testid="draw-skip">{draw.isNew ? 'Skip for now' : 'Cancel'}</button>
+              </span>
+            </div>
+          )}
+          {mode !== 'draw' && afterDraw && afterDraw === selectedId && selected?.region?.outlines.length ? (
+            <div className="ws-banner" role="status" data-testid="after-draw-banner">
+              <strong>Answer area saved for “{selected.label || 'the structure'}”</strong>
+              <span>This view is now its quiz view. Add another area if the structure appears more than once, or rotate and move the model to the view students should see when they choose this annotation in the Annotations list (outside the quiz), then set that view.</span>
+              <span className="btn-row">
+                <button type="button" className="btn btn--sm" disabled={selected.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => startDraw(true)} data-testid="after-draw-add"><Plus /> Add another area</button>
+                <button type="button" className="btn btn--sm" onClick={() => { setListView(selected.id); setAfterDraw(null); }} data-testid="after-draw-set-list-view"><Camera /> Set list view</button>
+                <button type="button" className="btn btn--sm" onClick={() => setAfterDraw(null)} data-testid="after-draw-done">Done</button>
+              </span>
+            </div>
+          ) : null}
+        </div>
+        <div className={`ws-stage${mode === 'draw' && draw ? ' is-drawing-area' : ''}`}>
           {sourceError ? (
             <div className="callout callout--error" role="alert" style={{ margin: 24 }}><span>{sourceError}</span></div>
           ) : (
@@ -523,53 +573,8 @@ export function WorkspacePage({ modelId, onBack, onGoExport }: { modelId: string
               }
             />
           )}
-          {(mode === 'place' || mode === 'move') && (
-            <div className="ws-banner" role="status" data-testid="mode-banner">
-              <strong>{mode === 'place' ? 'Click on the model to place the marker' : `Click the model to move “${selected?.label ?? 'the marker'}”`}</strong>
-              <span>Drag to rotate first if the spot is not visible. Press Esc to cancel.</span>
-              <button type="button" className="btn btn--sm" onClick={() => setMode('view')}>Cancel</button>
-            </div>
-          )}
-          {dragLayer && dragTool && (
-            <div className="ws-banner" role="status" data-testid="drag-banner">
-              <strong>Drag on the view to {dragTool === 'move' ? 'move' : dragTool === 'rotate' ? 'turn' : 'resize'} “{dragLayer.name}”</strong>
-              <span>Hold Shift to turn, Alt/Option to resize. Right-drag (or two-finger click and drag) turns the camera, scroll zooms.</span>
-              <span className="btn-row">
-                <LayerDragTools tool={dragTool} onTool={setDragTool} />
-                <button type="button" className="btn btn--sm" disabled={!dragUndo.current.length} onClick={undoDrag} data-testid="drag-undo">Undo</button>
-                <button type="button" className="btn btn--sm" onClick={() => setDragTool(null)} data-testid="drag-done">Done</button>
-              </span>
-            </div>
-          )}
-          {match && (
-            <div className="ws-banner" role="status" data-testid="match-banner">
-              <strong>{matchSide(match) === 'surface' ? `Point ${completePairs(match).length + 1}: click a landmark on the surface` : `Now click the same landmark on “${layers.find((l) => l.id === match.layerId)?.name ?? 'the layer'}”`}</strong>
-              <span>Rotate and zoom as needed; the view switches between the two models after each click.</span>
-              <button type="button" className="btn btn--sm" onClick={() => setMatch(null)}>Cancel</button>
-            </div>
-          )}
-          {mode === 'draw' && draw && (
-            <div className="ws-banner" role="status" data-testid="draw-banner">
-              <strong>{draw.moveView ? 'Rotate or zoom to see the whole structure, then choose “Draw”' : draw.add ? `Draw around another area of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”` : `Draw around the edge of “${annotations.find((x) => x.id === draw.id)?.label ?? 'the structure'}”`}</strong>
-              <span>{draw.moveView ? 'Drawing is paused while you move the view.' : draw.add ? 'The view is fixed to the one the first area was drawn in. Press and drag one loop: a click in any area counts as correct.' : 'Press and drag one loop around the structure: inside it becomes the answer area. The view you draw in becomes the quiz view, so students see the outline from exactly here in the quiz. Use “Move the view” to rotate or zoom first.'}</span>
-              <span className="btn-row">
-                {!draw.add && <button type="button" className="btn btn--sm" aria-pressed={draw.moveView} onClick={() => setDraw({ ...draw, moveView: !draw.moveView })} data-testid="draw-move-view">{draw.moveView ? 'Draw' : 'Move the view'}</button>}
-                <button type="button" className="btn btn--sm" onClick={() => { const wasNew = draw.isNew; endDraw(); if (wasNew) labelRef.current?.focus(); }} data-testid="draw-skip">{draw.isNew ? 'Skip for now' : 'Cancel'}</button>
-              </span>
-            </div>
-          )}
-          {mode !== 'draw' && afterDraw && afterDraw === selectedId && selected?.region?.outlines.length ? (
-            <div className="ws-banner" role="status" data-testid="after-draw-banner">
-              <strong>Answer area saved for “{selected.label || 'the structure'}”</strong>
-              <span>This view is now its quiz view. Add another area if the structure appears more than once, or rotate and move the model to the view students should see when they choose this annotation in the Annotations list (outside the quiz), then set that view.</span>
-              <span className="btn-row">
-                <button type="button" className="btn btn--sm" disabled={selected.region.outlines.length >= MAX_REGION_OUTLINES} onClick={() => startDraw(true)} data-testid="after-draw-add"><Plus /> Add another area</button>
-                <button type="button" className="btn btn--sm" onClick={() => { setListView(selected.id); setAfterDraw(null); }} data-testid="after-draw-set-list-view"><Camera /> Set list view</button>
-                <button type="button" className="btn btn--sm" onClick={() => setAfterDraw(null)} data-testid="after-draw-done">Done</button>
-              </span>
-            </div>
-          ) : null}
           <p className="sr-only" role="status" aria-live="polite">{announce}</p>
+        </div>
         </div>
 
         <aside className="ws-panel" aria-label="Model tools">
