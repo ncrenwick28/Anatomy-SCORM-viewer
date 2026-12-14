@@ -1,16 +1,14 @@
 /**
  * Imperative DOM layer that draws annotation markers over the 3D canvas.
  *
- * Each annotation is a small, slightly see-through dot on the structure with a thin leader line out to
- * its numbered tag, so nothing large sits on the structure being labelled. Tags are laid out by
- * `layoutTags` to avoid the model, each other and the viewport edges. Only numbers show; the full name
- * appears for the selected annotation or on hover/focus, so crowded models never fill the viewport with
- * text. Markers are real <button> elements (screen-reader and pointer friendly); the dot and the tag are
- * both part of the button, so either can be clicked. Dots that sit on top of each other are merged into
- * a "+n" cluster that opens a short list.
+ * Each annotation is just a small, slightly see-through dot on the structure, so the model stays clear.
+ * Selecting a dot draws a thin leader line out to a label with the structure's name, placed by
+ * `layoutTags` off the model, away from other dots and inside the viewport. Hovering or focusing a dot
+ * previews its line and name the same way. Markers are real <button> elements (screen-reader and pointer
+ * friendly). Dots that sit on top of each other are merged into a small "+n" cluster that opens a short list.
  */
 
-import { BADGE_R, layoutTags, type LayoutItem, type Rect } from './labelLayout';
+import { layoutTags, type LayoutItem, type Rect } from './labelLayout';
 
 export interface DisplayMarker {
   id: string;
@@ -35,29 +33,15 @@ export interface MarkerRenderOptions {
 }
 
 const CLUSTER_RADIUS = 12;
-const LABEL_FONT = "600 13px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-const LABEL_PAD = 20;
-
-let measureCtx: CanvasRenderingContext2D | null | undefined;
-const widthCache = new Map<string, number>();
-function labelWidth(text: string): number {
-  let w = widthCache.get(text);
-  if (w !== undefined) return w;
-  if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
-  if (measureCtx) {
-    measureCtx.font = LABEL_FONT;
-    w = measureCtx.measureText(text).width + LABEL_PAD;
-  } else w = text.length * 7.6 + LABEL_PAD;
-  if (widthCache.size > 500) widthCache.clear();
-  widthCache.set(text, w);
-  return w;
-}
+const LABEL_H = 28;
 
 export class MarkerLayer {
   readonly el: HTMLDivElement;
   private elements = new Map<string, HTMLButtonElement>();
   private slots = new Map<string, number>();
   private uiCache: { at: number; rects: Rect[] } | null = null;
+  private measurer: HTMLSpanElement | null = null;
+  private widths = new Map<string, number>();
   private popover: HTMLDivElement | null = null;
   private popoverOwner: string | null = null;
   private readonly onDocPointerDown = (e: PointerEvent) => {
@@ -80,18 +64,19 @@ export class MarkerLayer {
     const seen = new Set<string>();
     const clusters = this.cluster(markers);
     const keyOf = (c: Cluster) => (c.members.length === 1 ? c.leader.id : `cluster:${c.leader.id}`);
-    // The name of the selected annotation is always shown, so its tag is laid out with the name's width.
     const maxLabel = Math.max(80, Math.min(240, width * 0.5));
-    const items: LayoutItem[] = clusters.map((c) => ({
-      key: keyOf(c),
-      x: c.leader.x,
-      y: c.leader.y,
-      selected: c.members.length === 1 && c.leader.selected,
-      labelWidth: c.members.length === 1 && c.leader.selected ? Math.min(maxLabel, labelWidth(c.leader.label)) : 0,
-    }));
+    // Every single annotation gets a slot for its name label (shown when selected, previewed on hover or focus);
+    // only the selected one reserves its space so the others steer clear of it.
+    const items: LayoutItem[] = [];
+    for (const c of clusters) {
+      if (c.members.length !== 1) continue;
+      items.push({ key: keyOf(c), x: c.leader.x, y: c.leader.y, width: Math.min(maxLabel, this.labelWidth(c.leader.label)), height: LABEL_H, reserve: c.leader.selected });
+    }
+    // Clusters' dots are avoided too, but have no label of their own.
+    const dots: LayoutItem[] = clusters.filter((c) => c.members.length > 1).map((c) => ({ key: keyOf(c), x: c.leader.x, y: c.leader.y, width: 0, height: 0, reserve: false }));
     const placements =
-      width > 0 && height > 0
-        ? layoutTags(items, { width, height, obstacles: opts.obstacles ?? [], previous: this.slots, ui: this.uiRects() })
+      width > 0 && height > 0 && items.length
+        ? layoutTags(items, { width, height, obstacles: opts.obstacles ?? [], previous: this.slots, ui: this.uiRects(), dots })
         : new Map();
     this.slots = new Map([...placements].map(([k, p]) => [k, p.slot]));
     for (const c of clusters) {
@@ -105,20 +90,20 @@ export class MarkerLayer {
         this.el.appendChild(btn);
       }
       this.update(btn, c, solo);
+      if (!solo) continue;
       const p = placements.get(key);
       const line = btn.children[0] as HTMLElement;
-      const tag = btn.children[2] as HTMLElement;
+      const label = btn.children[2] as HTMLElement;
       const { x, y } = c.leader;
-      const bx = p ? p.bx : x + 24 + BADGE_R;
-      const by = p ? p.by : y;
-      const lx = p ? p.lx : x + 24;
+      const w = Math.min(maxLabel, this.labelWidth(c.leader.label));
+      const cx = p ? p.cx : x + 28 + w / 2;
+      const cy = p ? p.cy : y;
+      const lx = p ? p.lx : x + 28;
       const ly = p ? p.ly : y;
-      tag.style.transform = `translate(${(bx - x).toFixed(1)}px, ${(by - y).toFixed(1)}px)`;
+      label.style.width = `${w.toFixed(1)}px`;
+      label.style.transform = `translate(${(cx - x - w / 2).toFixed(1)}px, ${(cy - y - LABEL_H / 2).toFixed(1)}px)`;
       line.style.width = `${Math.hypot(lx - x, ly - y).toFixed(1)}px`;
       line.style.transform = `rotate(${Math.atan2(ly - y, lx - x).toFixed(4)}rad)`;
-      if (solo) (tag.lastElementChild as HTMLElement).style.maxWidth = `${maxLabel}px`;
-      btn.classList.toggle('av-marker--left', (p?.side ?? 'right') === 'left');
-      if (this.popoverOwner === key && this.popover) this.popover.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
     }
     for (const [key, btn] of this.elements) {
       if (!seen.has(key)) {
@@ -127,6 +112,25 @@ export class MarkerLayer {
         this.elements.delete(key);
       }
     }
+  }
+
+  /** Rendered width of a name label, measured once per text with the label's own styles. */
+  private labelWidth(text: string): number {
+    let w = this.widths.get(text);
+    if (w !== undefined) return w;
+    if (!this.measurer) {
+      this.measurer = document.createElement('span');
+      this.measurer.className = 'av-marker__label';
+      this.measurer.setAttribute('aria-hidden', 'true');
+      this.measurer.style.cssText = 'display:block;visibility:hidden;position:absolute;left:0;top:0;width:auto;max-width:none;';
+      this.el.appendChild(this.measurer);
+    }
+    this.measurer.textContent = text;
+    w = Math.ceil(this.measurer.getBoundingClientRect().width) + 1;
+    if (!w || w < 2) return text.length * 7.6 + 24; // not laid out yet (hidden viewer): estimate, don't cache
+    if (this.widths.size > 500) this.widths.clear();
+    this.widths.set(text, w);
+    return w;
   }
 
   /**
@@ -185,7 +189,7 @@ export class MarkerLayer {
     return clusters.concat(grouped);
   }
 
-  /** Builds: leader line, dot on the structure, and the tag (number badge plus name). */
+  /** Builds: leader line, dot on the structure, and the name label (or, for a cluster, its "+n" count). */
   private create(solo: boolean): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -195,17 +199,10 @@ export class MarkerLayer {
     line.className = 'av-marker__line';
     const dot = document.createElement('span');
     dot.className = 'av-marker__dot';
-    const tag = document.createElement('span');
-    tag.className = 'av-marker__tag';
-    const num = document.createElement('span');
-    num.className = 'av-marker__num';
-    tag.appendChild(num);
-    if (solo) {
-      const label = document.createElement('span');
-      label.className = 'av-marker__label';
-      tag.appendChild(label);
-    }
-    btn.append(line, dot, tag);
+    btn.append(line, dot);
+    const label = document.createElement('span');
+    label.className = solo ? 'av-marker__label' : 'av-marker__count';
+    btn.appendChild(label);
     return btn;
   }
 
@@ -213,13 +210,10 @@ export class MarkerLayer {
     const { leader } = c;
     btn.style.transform = `translate3d(${leader.x.toFixed(1)}px, ${leader.y.toFixed(1)}px, 0)`;
     btn.style.zIndex = leader.selected ? '3' : leader.ghost ? '1' : '2';
-    const tag = btn.children[2] as HTMLElement;
-    const num = tag.firstElementChild as HTMLElement;
+    const text = btn.children[2] as HTMLElement;
     if (solo) {
-      const text = String(leader.num);
-      if (num.textContent !== text) num.textContent = text;
-      const label = tag.lastElementChild as HTMLElement;
-      if (label.textContent !== leader.label) label.textContent = leader.label;
+      if (text.textContent !== leader.label) text.textContent = leader.label;
+      text.title = leader.label;
       const aria = `${leader.num}. ${leader.label}${leader.ghost ? ' (behind the surface)' : ''}`;
       if (btn.getAttribute('aria-label') !== aria) btn.setAttribute('aria-label', aria);
       btn.setAttribute('aria-pressed', String(leader.selected));
@@ -232,8 +226,8 @@ export class MarkerLayer {
         this.onSelect(leader.id);
       };
     } else {
-      const text = `+${c.members.length}`;
-      if (num.textContent !== text) num.textContent = text;
+      const count = `+${c.members.length}`;
+      if (text.textContent !== count) text.textContent = count;
       btn.classList.add('av-marker--cluster');
       btn.classList.remove('av-marker--selected', 'av-marker--ghost');
       btn.setAttribute('aria-label', `${c.members.length} annotations close together. Open a list to choose one.`);
@@ -289,11 +283,7 @@ export class MarkerLayer {
         items[(i - 1 + items.length) % items.length]?.focus();
       }
     };
-    // Opens beside the cluster's tag rather than on the structure.
-    const tag = anchor.children[2] as HTMLElement | undefined;
-    const r = tag?.getBoundingClientRect();
-    const host = this.el.getBoundingClientRect();
-    pop.style.transform = r ? `translate3d(${(r.left + r.width / 2 - host.left).toFixed(1)}px, ${(r.top + r.height / 2 - host.top).toFixed(1)}px, 0)` : anchor.style.transform;
+    pop.style.transform = anchor.style.transform;
     this.el.appendChild(pop);
     this.popover = pop;
     this.popoverOwner = key;

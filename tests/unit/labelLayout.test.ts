@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BADGE_R, Coverage, layoutTags, type LayoutItem, type Rect } from '../../src/viewer/labelLayout';
+import { Coverage, layoutTags, type LayoutItem, type Rect } from '../../src/viewer/labelLayout';
 
 const overlaps = (a: Rect, b: Rect) => Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) && Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0);
-const item = (key: string, x: number, y: number, extra: Partial<LayoutItem> = {}): LayoutItem => ({ key, x, y, labelWidth: 0, selected: false, ...extra });
+const item = (key: string, x: number, y: number, extra: Partial<LayoutItem> = {}): LayoutItem => ({ key, x, y, width: 90, height: 28, reserve: true, ...extra });
 
 describe('Coverage', () => {
   it('reports the covered fraction of a rectangle and the centre of the model', () => {
@@ -19,14 +19,16 @@ describe('layoutTags', () => {
   const model = [{ x0: 300, y0: 200, x1: 500, y1: 500 }];
   const opts = { width: 800, height: 700, obstacles: model };
 
-  it('moves the tag off the anchor point, outwards from the model', () => {
+  it('moves the label off the anchor point, outwards from the model', () => {
     const p = layoutTags([item('a', 480, 350)], opts).get('a')!;
-    expect(Math.hypot(p.bx - 480, p.by - 350)).toBeGreaterThan(BADGE_R * 2);
-    expect(p.bx).toBeGreaterThan(480); // anchor is right of centre, so the tag goes right
+    expect(480 > p.rect.x0 && 480 < p.rect.x1 && 350 > p.rect.y0 && 350 < p.rect.y1).toBe(false);
+    expect(p.cx).toBeGreaterThan(480); // anchor is right of centre, so the label goes right
     expect(p.rect.x0).toBeGreaterThanOrEqual(500 - 1); // and clears the model
+    // the leader line ends on the label's edge
+    expect(Math.abs(p.lx - (p.cx - 45)) < 1.5 || Math.abs(Math.abs(p.ly - p.cy) - 14) < 1.5).toBe(true);
   });
 
-  it('keeps tags apart and off other anchors when points are crowded', () => {
+  it('keeps labels apart and off other anchors when points are crowded', () => {
     const items = [item('a', 490, 300), item('b', 490, 320), item('c', 490, 340), item('d', 470, 330)];
     const out = layoutTags(items, opts);
     const placed = items.map((i) => out.get(i.key)!);
@@ -35,16 +37,23 @@ describe('layoutTags', () => {
     for (const p of placed) for (const o of items) expect(o.x > p.rect.x0 && o.x < p.rect.x1 && o.y > p.rect.y0 && o.y < p.rect.y1).toBe(false);
   });
 
-  it('keeps the selected tag (with its name) inside the viewport and out from under toolbars', () => {
+  it('keeps a reserved label off other dots, while unreserved previews do not block it', () => {
+    const out = layoutTags([item('hover', 490, 300, { reserve: false }), item('sel', 490, 320)], opts);
+    const sel = out.get('sel')!;
+    expect(490 > sel.rect.x0 - 7 && 490 < sel.rect.x1 + 7 && 300 > sel.rect.y0 - 7 && 300 < sel.rect.y1 + 7).toBe(false);
+    expect(out.get('hover')).toBeDefined();
+  });
+
+  it('keeps the selected label inside the viewport and out from under toolbars', () => {
     const ui = [{ x0: 0, y0: 0, x1: 800, y1: 60 }];
-    const p = layoutTags([item('s', 760, 70, { selected: true, labelWidth: 160 })], { ...opts, ui }).get('s')!;
+    const p = layoutTags([item('s', 760, 70, { width: 160 })], { ...opts, ui }).get('s')!;
     expect(p.rect.x0).toBeGreaterThanOrEqual(0);
     expect(p.rect.x1).toBeLessThanOrEqual(800);
     expect(p.rect.y0).toBeGreaterThanOrEqual(60);
-    expect(p.side).toBe('left');
+    expect(p.cx).toBeLessThan(760);
   });
 
-  it("keeps last frame's slot when it is still good, so tags do not flicker", () => {
+  it("keeps last frame's slot when it is still good, so labels do not flicker", () => {
     const first = layoutTags([item('a', 480, 350)], opts).get('a')!;
     const previous = new Map([['a', first.slot]]);
     const again = layoutTags([item('a', 481, 351)], { ...opts, previous }).get('a')!;
