@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, Crosshair, EyeOff, ExternalLink, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Crosshair, EyeOff, ExternalLink, GripVertical, Search, X } from 'lucide-react';
 import type { Annotation } from '../shared/types';
 import { sanitiseUrl, toPlainText } from '../shared/richtext';
 import type { MarkerState } from '../viewer/types';
@@ -19,10 +19,16 @@ export interface AnnotationListProps {
   idPrefix?: string;
   /** Name of the dissection layer an annotation is on, shown as a tag (models with layers only). */
   layerName?: (a: Annotation) => string | null;
+  /**
+   * Authoring only: lets the author reorder the list (drag handle, Move up/down buttons, Alt+ArrowUp/Down).
+   * Called with the annotation and its new 0-based position. Off while a search or category filter is active,
+   * because positions in a filtered list are not positions in the whole list.
+   */
+  onMove?: (id: string, toIndex: number) => void;
 }
 
 /** Searchable, keyboard-navigable annotation list (ArrowUp/Down, Home/End). */
-export function AnnotationList({ annotations, selectedId, onSelect, states, viewed, isConcealed, searchable = true, empty, idPrefix = 'ann', layerName }: AnnotationListProps) {
+export function AnnotationList({ annotations, selectedId, onSelect, states, viewed, isConcealed, searchable = true, empty, idPrefix = 'ann', layerName, onMove }: AnnotationListProps) {
   const [q, setQ] = useState('');
   const listRef = useRef<HTMLUListElement>(null);
   const [cat, setCat] = useState<string | null>(null);
@@ -42,6 +48,19 @@ export function AnnotationList({ annotations, selectedId, onSelect, states, view
       });
   }, [annotations, q, cat, isConcealed]);
 
+  const canMove = !!onMove && !q.trim() && !cat && annotations.length > 1;
+  const [drag, setDrag] = useState<{ id: string; over: number | null } | null>(null);
+  /** Moves an annotation and keeps keyboard focus on the control that was used, now in its new row. */
+  const move = (id: string, to: number, focusSel?: string) => {
+    if (!onMove || to < 0 || to >= annotations.length) return;
+    onMove(id, to);
+    if (focusSel) requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-ann-id="${id}"] ${focusSel}`)?.focus());
+  };
+  const dropIndex = (e: DragEvent<HTMLLIElement>, i: number) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientY > r.top + r.height / 2 ? i + 1 : i;
+  };
+
   // Keep the selected row visible when selection comes from the model or the detail card's Next/Previous.
   useEffect(() => {
     if (!selectedId) return;
@@ -50,6 +69,15 @@ export function AnnotationList({ annotations, selectedId, onSelect, states, view
   }, [selectedId, rows.length]);
 
   const onKey = (e: KeyboardEvent<HTMLUListElement>) => {
+    if (canMove && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const id = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-ann-id]')?.dataset.annId;
+      const from = annotations.findIndex((a) => a.id === id);
+      if (id && from >= 0) {
+        e.preventDefault();
+        move(id, from + (e.key === 'ArrowUp' ? -1 : 1), 'button.ann-item');
+      }
+      return;
+    }
     const items = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button.ann-item') ?? []);
     const idx = items.indexOf(document.activeElement as HTMLButtonElement);
     let next = -1;
@@ -85,13 +113,46 @@ export function AnnotationList({ annotations, selectedId, onSelect, states, view
       ) : !rows.length ? (
         <div className="ann-empty" role="status">No annotations match your search.</div>
       ) : (
-        <ul className="ann-items" ref={listRef} onKeyDown={onKey} aria-label={`Annotations, ${rows.length} shown`}>
+        <ul
+          className={`ann-items ${canMove ? 'ann-items--reorder' : ''}`}
+          ref={listRef}
+          onKeyDown={onKey}
+          aria-label={`Annotations, ${rows.length} shown`}
+          aria-describedby={canMove ? `${idPrefix}-reorder-hint` : undefined}
+        >
           {rows.map(({ a, i }) => {
             const hidden = isConcealed?.(a) ?? false;
             const st = states[a.id];
             const selected = a.id === selectedId;
+            const name = hidden ? `Structure ${i + 1}` : a.label || `Annotation ${i + 1}`;
+            const dropCls = drag && drag.id !== a.id && drag.over !== null ? (drag.over === i ? 'is-drop-before' : drag.over === i + 1 && i === annotations.length - 1 ? 'is-drop-after' : '') : '';
             return (
-              <li key={a.id}>
+              <li
+                key={a.id}
+                data-ann-id={a.id}
+                className={`ann-row ${drag?.id === a.id ? 'is-dragging' : ''} ${dropCls}`}
+                onDragOver={canMove && drag ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const over = dropIndex(e, i); if (over !== drag.over) setDrag({ ...drag, over }); } : undefined}
+                onDrop={canMove && drag ? (e) => {
+                  e.preventDefault();
+                  const from = annotations.findIndex((x) => x.id === drag.id);
+                  const over = dropIndex(e, i);
+                  setDrag(null);
+                  if (from >= 0) move(drag.id, over > from ? over - 1 : over);
+                } : undefined}
+              >
+                {canMove && (
+                  <span
+                    className="ann-grip"
+                    draggable
+                    title="Drag to reorder"
+                    aria-hidden="true"
+                    data-testid="ann-grip"
+                    onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id); setDrag({ id: a.id, over: null }); }}
+                    onDragEnd={() => setDrag(null)}
+                  >
+                    <GripVertical size={16} />
+                  </span>
+                )}
                 <button type="button" id={`${idPrefix}-item-${a.id}`} className={`ann-item ${selected ? 'is-selected' : ''}`} aria-current={selected ? 'true' : undefined} onClick={() => onSelect(a.id)}>
                   <span className="ann-num" aria-hidden="true">{i + 1}</span>
                   <span className="ann-text">
@@ -109,11 +170,19 @@ export function AnnotationList({ annotations, selectedId, onSelect, states, view
                     )}
                   </span>
                 </button>
+                {canMove && (
+                  <span className="ann-move">
+                    <button type="button" className="btn btn--ghost btn--icon btn--xs ann-move-up" disabled={i === 0} onClick={() => move(a.id, i - 1, i - 1 === 0 ? '.ann-move-down' : '.ann-move-up')} aria-label={`Move ${name} up`} title="Move up"><ArrowUp size={14} /></button>
+                    <button type="button" className="btn btn--ghost btn--icon btn--xs ann-move-down" disabled={i === annotations.length - 1} onClick={() => move(a.id, i + 1, i + 1 === annotations.length - 1 ? '.ann-move-up' : '.ann-move-down')} aria-label={`Move ${name} down`} title="Move down"><ArrowDown size={14} /></button>
+                  </span>
+                )}
               </li>
             );
           })}
         </ul>
       )}
+      {canMove && <p id={`${idPrefix}-reorder-hint`} className="sr-only">To reorder, use the Move up and Move down buttons, or press Alt with the Up or Down arrow key on an annotation.</p>}
+      {onMove && annotations.length > 1 && (q.trim() || cat) && <p className="hint ann-reorder-off">Clear the search and filter to reorder annotations.</p>}
     </div>
   );
 }
