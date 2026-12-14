@@ -4,7 +4,7 @@ import { gotoApp, loadDemo, openModel, waitSaved } from './helpers';
 const KNEE = 'Knee joint (schematic demonstration)';
 
 type View = { position: number[]; target: number[] };
-type Ann = { id: string; label: string; quizView?: View | null; region?: { outlines: { view?: View }[] } | null };
+type Ann = { id: string; label: string; quizView?: View | null; listView?: View | null; region?: { outlines: { view?: View }[] } | null };
 type Viewer = { getCameraView: () => View; rotateBy: (a: number, p: number) => void; zoomBy: (f: number) => void; isCameraLocked: () => boolean };
 type Dbg = { studio: () => { models: { title: string; annotations: Ann[] }[] }; primary: () => Viewer };
 
@@ -20,7 +20,7 @@ const dir = (v: View) => {
 };
 const close = (a: number[], b: number[], tol = 0.02) => a.every((x, i) => Math.abs(x - b[i]) < tol);
 
-test('quiz view: saved when the annotation is added (not when its area is drawn), and can be reset', async ({ browser }) => {
+test('quiz view is the drawing view; list view is set separately after drawing; both can be reset', async ({ browser }) => {
   const page = await (await browser.newContext()).newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   await gotoApp(page);
@@ -30,7 +30,7 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
   const added = await camera(page);
   await page.getByTestId('add-at-centre').click();
   await expect(page.getByTestId('region-draw-layer')).toBeVisible();
-  // Zoom in to draw accurately: this must not become the students' view.
+  // Zoom in to draw accurately: this becomes the quiz view (so the outline lines up there).
   await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().zoomBy(0.6));
   const drawn = await camera(page);
   expect(drawn.position).not.toEqual(added.position);
@@ -46,9 +46,27 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
   await waitSaved(page);
 
   let a = await annotation(page, 'Quiz view test');
-  expect(a.quizView!.position).toEqual(added.position);
+  expect(a.quizView!.position).toEqual(drawn.position);
   expect(a.region!.outlines[0].view!.position).toEqual(drawn.position);
-  await expect(page.getByTestId('quiz-view-status')).toContainText('saved when the annotation was added');
+  expect(a.listView!.position).toEqual(added.position);
+
+  // After drawing: offered to add another area, or to move the model and set the list view.
+  await expect(page.getByTestId('after-draw-banner')).toBeVisible();
+  await expect(page.getByTestId('after-draw-add')).toBeEnabled();
+  await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(-40, 15));
+  const listed = await camera(page);
+  await page.getByTestId('after-draw-set-list-view').click();
+  await expect(page.getByTestId('after-draw-banner')).toHaveCount(0);
+  await waitSaved(page);
+  a = await annotation(page, 'Quiz view test');
+  expect(a.listView!.position).toEqual(listed.position);
+  expect(a.quizView!.position).toEqual(drawn.position);
+  await expect(page.getByTestId('list-view-status')).toContainText('this saved view');
+
+  // "Show list view" moves the camera there.
+  await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(90, 0));
+  await page.getByTestId('list-view-show').click();
+  await expect.poll(async () => close(dir(await camera(page)), dir(listed))).toBe(true);
 
   // "Set to current view" replaces it with the camera as it is now; Undo brings the old one back.
   await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(50, 10));
@@ -59,12 +77,12 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
   expect(a.quizView!.position).toEqual(chosen.position);
   await page.getByTestId('undo').click();
   await waitSaved(page);
-  expect((await annotation(page, 'Quiz view test')).quizView!.position).toEqual(added.position);
+  expect((await annotation(page, 'Quiz view test')).quizView!.position).toEqual(drawn.position);
   await page.getByTestId('redo').click();
   await waitSaved(page);
   expect((await annotation(page, 'Quiz view test')).quizView!.position).toEqual(chosen.position);
 
-  // "Show student view" moves the camera there.
+  // "Show quiz view" moves the camera there.
   await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(-90, 0));
   await page.getByTestId('quiz-view-show').click();
   await expect.poll(async () => close(dir(await camera(page)), dir(chosen))).toBe(true);
@@ -90,10 +108,36 @@ test('quiz view: saved when the annotation is added (not when its area is drawn)
   }
   expect(seen).toBe(true);
 
-  // Annotations tab: choosing the annotation turns the camera to the same saved view.
+  // Annotations tab: choosing the annotation turns the camera to its list view, not the quiz view.
   await page.getByRole('tab', { name: /Annotations/ }).click();
   await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(120, -20));
-  await expect.poll(async () => close(dir(await camera(page)), dir(chosen))).toBe(false);
+  await expect.poll(async () => close(dir(await camera(page)), dir(listed))).toBe(false);
   await page.locator('.ann-item', { hasText: 'Quiz view test' }).click();
-  await expect.poll(async () => close(dir(await camera(page)), dir(chosen))).toBe(true);
+  await expect.poll(async () => close(dir(await camera(page)), dir(listed))).toBe(true);
+});
+
+test('list view: an annotation without one uses its quiz view in the Annotations list', async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await gotoApp(page);
+  await loadDemo(page);
+  await openModel(page, KNEE);
+  await page.getByTestId('add-at-centre').click();
+  await page.getByTestId('draw-skip').click();
+  await page.getByTestId('annotation-label').fill('Fallback test');
+  await waitSaved(page);
+  await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(70, 10));
+  const quiz = await camera(page);
+  await page.getByTestId('quiz-view-set').click();
+  await page.getByTestId('list-view-clear').click();
+  await waitSaved(page);
+  const a = await annotation(page, 'Fallback test');
+  expect(a.listView ?? null).toBeNull();
+  await expect(page.getByTestId('list-view-status')).toContainText('No list view of its own');
+
+  await page.getByTestId('student-preview').click();
+  await page.getByRole('tab', { name: /Annotations/ }).click();
+  await page.evaluate(() => (window as unknown as { __ANATOMY_DEBUG__: Dbg }).__ANATOMY_DEBUG__.primary().rotateBy(-120, -20));
+  await expect.poll(async () => close(dir(await camera(page)), dir(quiz))).toBe(false);
+  await page.locator('.ann-item', { hasText: 'Fallback test' }).click();
+  await expect.poll(async () => close(dir(await camera(page)), dir(quiz))).toBe(true);
 });

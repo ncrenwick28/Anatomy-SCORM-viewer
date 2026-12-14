@@ -155,13 +155,18 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
     return () => clearTimeout(t);
   }, [quizShownId, quizPhase]);
   /**
-   * Turns the camera to an annotation's saved view: the view saved when it was added (or later set in the editor),
-   * else the view its answer area was drawn in. False when it has neither (annotations from before views were saved).
+   * Turns the camera to an annotation's saved view. For the Annotations tab ('list') that is its list view, falling
+   * back to the quiz view; for the quiz, its quiz view, else the view its answer area was drawn in. False when it has
+   * none (annotations from before views were saved).
    */
   const goToSavedView = useCallback(
-    (id: string, v: ViewerCore | null = viewerRef.current): boolean => {
+    (id: string, v: ViewerCore | null = viewerRef.current, kind: 'list' | 'quiz' = 'list'): boolean => {
       const a = annotations.find((x) => x.id === id);
       if (!a || !v) return false;
+      if (kind === 'list' && a.listView) {
+        v.applyView(a.listView, { animate: true, preserveFraming: true });
+        return true;
+      }
       if (a.quizView) {
         v.applyView(a.quizView, { animate: true, preserveFraming: true });
         return true;
@@ -177,9 +182,9 @@ export function ModelView({ content, model, index, state, tracker, dracoPath, on
   );
   const showOnModel = useCallback(
     (id: string) => {
-      // A structure is shown from its saved view (saved when it was added, or the view its answer area was drawn in).
+      // In the quiz a structure is shown from its quiz view (the view its answer area was drawn in).
       setTimeout(() => {
-        if (!goToSavedView(id)) viewerRef.current?.focusAnnotation(id, true);
+        if (!goToSavedView(id, viewerRef.current, 'quiz')) viewerRef.current?.focusAnnotation(id, true);
       }, 80);
     },
     [goToSavedView],
