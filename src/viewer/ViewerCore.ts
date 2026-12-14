@@ -1566,6 +1566,36 @@ export class ViewerCore {
     this.raycaster.far = Infinity;
   }
 
+  /** Screen rectangles of the visible meshes (their projected bounding boxes), so marker tags can avoid the model. */
+  private screenObstacles(): { x0: number; y0: number; x1: number; y1: number }[] {
+    const out: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const v = this.tmpV;
+    for (const mesh of this.pickables) {
+      const geo = mesh.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const b = geo.boundingBox;
+      if (!b || b.isEmpty()) continue;
+      mesh.updateWorldMatrix(true, false);
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      let behind = false;
+      for (let i = 0; i < 8; i++) {
+        v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(mesh.matrixWorld).project(this.camera);
+        if (v.z > 1) behind = true;
+        const x = ((v.x + 1) / 2) * this.width;
+        const y = ((1 - v.y) / 2) * this.height;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+      if (!behind) out.push({ x0, y0, x1, y1 });
+    }
+    return out;
+  }
+
   private updateMarkers(): void {
     if (!this.root) return;
     const display: DisplayMarker[] = [];
@@ -1600,7 +1630,7 @@ export class ViewerCore {
         ghost: occluded,
       });
     });
-    this.markers.render(display, this.width, this.height);
+    this.markers.render(display, this.width, this.height, { obstacles: display.length ? this.screenObstacles() : [] });
     const sig = Object.entries(states)
       .map(([k, v]) => k + v)
       .join('|');

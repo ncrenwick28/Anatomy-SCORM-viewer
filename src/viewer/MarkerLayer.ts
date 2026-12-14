@@ -1,11 +1,16 @@
 /**
  * Imperative DOM layer that draws annotation markers over the 3D canvas.
  *
- * Markers are real <button> elements (screen-reader and pointer friendly) positioned with CSS
- * transforms. Only numbers sit on the model; the full label appears for the selected marker or on
- * hover/focus, so crowded models never fill the viewport with overlapping text. Markers whose
- * screen positions overlap are merged into a "+n" cluster that opens a short list.
+ * Each annotation is a small, slightly see-through dot on the structure with a thin leader line out to
+ * its numbered tag, so nothing large sits on the structure being labelled. Tags are laid out by
+ * `layoutTags` to avoid the model, each other and the viewport edges. Only numbers show; the full name
+ * appears for the selected annotation or on hover/focus, so crowded models never fill the viewport with
+ * text. Markers are real <button> elements (screen-reader and pointer friendly); the dot and the tag are
+ * both part of the button, so either can be clicked. Dots that sit on top of each other are merged into
+ * a "+n" cluster that opens a short list.
  */
+
+import { BADGE_R, layoutTags, type LayoutItem, type Rect } from './labelLayout';
 
 export interface DisplayMarker {
   id: string;
@@ -24,12 +29,35 @@ interface Cluster {
   members: DisplayMarker[];
 }
 
-const CLUSTER_RADIUS = 20;
-type LabelSide = 'right' | 'left' | 'above';
+export interface MarkerRenderOptions {
+  /** Screen rectangles of the visible model parts, so tags can be placed off the model. */
+  obstacles?: Rect[];
+}
+
+const CLUSTER_RADIUS = 12;
+const LABEL_FONT = "600 13px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+const LABEL_PAD = 20;
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+const widthCache = new Map<string, number>();
+function labelWidth(text: string): number {
+  let w = widthCache.get(text);
+  if (w !== undefined) return w;
+  if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
+  if (measureCtx) {
+    measureCtx.font = LABEL_FONT;
+    w = measureCtx.measureText(text).width + LABEL_PAD;
+  } else w = text.length * 7.6 + LABEL_PAD;
+  if (widthCache.size > 500) widthCache.clear();
+  widthCache.set(text, w);
+  return w;
+}
 
 export class MarkerLayer {
   readonly el: HTMLDivElement;
   private elements = new Map<string, HTMLButtonElement>();
+  private slots = new Map<string, number>();
+  private uiCache: { at: number; rects: Rect[] } | null = null;
   private popover: HTMLDivElement | null = null;
   private popoverOwner: string | null = null;
   private readonly onDocPointerDown = (e: PointerEvent) => {
@@ -48,16 +76,27 @@ export class MarkerLayer {
     document.addEventListener('pointerdown', this.onDocPointerDown, true);
   }
 
-  render(markers: DisplayMarker[], width: number, height = 0): void {
+  render(markers: DisplayMarker[], width: number, height = 0, opts: MarkerRenderOptions = {}): void {
     const seen = new Set<string>();
     const clusters = this.cluster(markers);
-    const sides = new Map<string, LabelSide>();
-    for (const c of clusters) {
-      if (c.members.length === 1 && c.leader.selected) sides.set(c.leader.id, this.chooseLabelSide(c.leader, clusters, width, height));
-    }
+    const keyOf = (c: Cluster) => (c.members.length === 1 ? c.leader.id : `cluster:${c.leader.id}`);
+    // The name of the selected annotation is always shown, so its tag is laid out with the name's width.
+    const maxLabel = Math.max(80, Math.min(240, width * 0.5));
+    const items: LayoutItem[] = clusters.map((c) => ({
+      key: keyOf(c),
+      x: c.leader.x,
+      y: c.leader.y,
+      selected: c.members.length === 1 && c.leader.selected,
+      labelWidth: c.members.length === 1 && c.leader.selected ? Math.min(maxLabel, labelWidth(c.leader.label)) : 0,
+    }));
+    const placements =
+      width > 0 && height > 0
+        ? layoutTags(items, { width, height, obstacles: opts.obstacles ?? [], previous: this.slots, ui: this.uiRects() })
+        : new Map();
+    this.slots = new Map([...placements].map(([k, p]) => [k, p.slot]));
     for (const c of clusters) {
       const solo = c.members.length === 1;
-      const key = solo ? c.leader.id : `cluster:${c.leader.id}`;
+      const key = keyOf(c);
       seen.add(key);
       let btn = this.elements.get(key);
       if (!btn) {
@@ -65,7 +104,21 @@ export class MarkerLayer {
         this.elements.set(key, btn);
         this.el.appendChild(btn);
       }
-      this.update(btn, c, solo, sides.get(c.leader.id) ?? (c.leader.x > width - 200 ? 'left' : 'right'));
+      this.update(btn, c, solo);
+      const p = placements.get(key);
+      const line = btn.children[0] as HTMLElement;
+      const tag = btn.children[2] as HTMLElement;
+      const { x, y } = c.leader;
+      const bx = p ? p.bx : x + 24 + BADGE_R;
+      const by = p ? p.by : y;
+      const lx = p ? p.lx : x + 24;
+      const ly = p ? p.ly : y;
+      tag.style.transform = `translate(${(bx - x).toFixed(1)}px, ${(by - y).toFixed(1)}px)`;
+      line.style.width = `${Math.hypot(lx - x, ly - y).toFixed(1)}px`;
+      line.style.transform = `rotate(${Math.atan2(ly - y, lx - x).toFixed(4)}rad)`;
+      if (solo) (tag.lastElementChild as HTMLElement).style.maxWidth = `${maxLabel}px`;
+      btn.classList.toggle('av-marker--left', (p?.side ?? 'right') === 'left');
+      if (this.popoverOwner === key && this.popover) this.popover.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
     }
     for (const [key, btn] of this.elements) {
       if (!seen.has(key)) {
@@ -74,6 +127,30 @@ export class MarkerLayer {
         this.elements.delete(key);
       }
     }
+  }
+
+  /**
+   * Buttons and toolbars laid over the viewport (view controls, the authoring toolbar, banners), in this layer's
+   * coordinates. Measured at most a few times a second, before this frame's writes, so it costs no extra layout.
+   */
+  private uiRects(): Rect[] {
+    const now = performance.now();
+    if (this.uiCache && now - this.uiCache.at < 400) return this.uiCache.rects;
+    const rects: Rect[] = [];
+    const vp = this.el.closest('.vp') ?? this.el.parentElement;
+    const root = vp?.parentElement ?? vp;
+    if (root) {
+      const host = this.el.getBoundingClientRect();
+      for (const node of root.querySelectorAll<HTMLElement>('button, a[href], input, select, [role="toolbar"], [role="status"], [role="alert"]')) {
+        if (this.el.contains(node) || node.closest('.vp__host')) continue;
+        const r = node.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        if (r.right < host.left || r.left > host.right || r.bottom < host.top || r.top > host.bottom) continue;
+        rects.push({ x0: r.left - host.left - 4, y0: r.top - host.top - 4, x1: r.right - host.left + 4, y1: r.bottom - host.top + 4 });
+      }
+    }
+    this.uiCache = { at: now, rects };
+    return rects;
   }
 
   clear() {
@@ -108,64 +185,46 @@ export class MarkerLayer {
     return clusters.concat(grouped);
   }
 
+  /** Builds: leader line, dot on the structure, and the tag (number badge plus name). */
   private create(solo: boolean): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.tabIndex = -1;
     btn.className = 'av-marker';
+    const line = document.createElement('span');
+    line.className = 'av-marker__line';
     const dot = document.createElement('span');
     dot.className = 'av-marker__dot';
-    btn.appendChild(dot);
+    const tag = document.createElement('span');
+    tag.className = 'av-marker__tag';
+    const num = document.createElement('span');
+    num.className = 'av-marker__num';
+    tag.appendChild(num);
     if (solo) {
       const label = document.createElement('span');
       label.className = 'av-marker__label';
-      btn.appendChild(label);
+      tag.appendChild(label);
     }
+    btn.append(line, dot, tag);
     return btn;
   }
 
-  /**
-   * Picks where the selected marker's label goes (right, left or above) so it covers as few neighbouring
-   * markers as possible and stays inside the viewport.
-   */
-  private chooseLabelSide(m: DisplayMarker, all: Cluster[], width: number, height: number): LabelSide {
-    const w = Math.min(240, m.label.length * 7.6 + 24);
-    const rects: Record<LabelSide, [number, number, number, number]> = {
-      right: [m.x + 22, m.y - 16, m.x + 22 + w, m.y + 14],
-      left: [m.x - 22 - w, m.y - 16, m.x - 22, m.y + 14],
-      above: [m.x - w / 2, m.y - 50, m.x + w / 2, m.y - 22],
-    };
-    const cost = (side: LabelSide) => {
-      const [x0, y0, x1, y1] = rects[side];
-      let n = 0;
-      for (const c of all) {
-        if (c.leader === m) continue;
-        const { x, y } = c.leader;
-        if (x > x0 - 16 && x < x1 + 16 && y > y0 - 16 && y < y1 + 16) n++;
-      }
-      if (x0 < 0 || (width && x1 > width) || y0 < 0 || (height && y1 > height)) n += 2;
-      return n;
-    };
-    return (['right', 'left', 'above'] as LabelSide[]).map((s, i) => ({ s, c: cost(s) * 10 + i })).sort((a, b) => a.c - b.c)[0].s;
-  }
-
-  private update(btn: HTMLButtonElement, c: Cluster, solo: boolean, side: LabelSide): void {
+  private update(btn: HTMLButtonElement, c: Cluster, solo: boolean): void {
     const { leader } = c;
     btn.style.transform = `translate3d(${leader.x.toFixed(1)}px, ${leader.y.toFixed(1)}px, 0)`;
     btn.style.zIndex = leader.selected ? '3' : leader.ghost ? '1' : '2';
-    const dot = btn.firstElementChild as HTMLElement;
+    const tag = btn.children[2] as HTMLElement;
+    const num = tag.firstElementChild as HTMLElement;
     if (solo) {
       const text = String(leader.num);
-      if (dot.textContent !== text) dot.textContent = text;
-      const label = btn.lastElementChild as HTMLElement;
+      if (num.textContent !== text) num.textContent = text;
+      const label = tag.lastElementChild as HTMLElement;
       if (label.textContent !== leader.label) label.textContent = leader.label;
       const aria = `${leader.num}. ${leader.label}${leader.ghost ? ' (behind the surface)' : ''}`;
       if (btn.getAttribute('aria-label') !== aria) btn.setAttribute('aria-label', aria);
       btn.setAttribute('aria-pressed', String(leader.selected));
       btn.classList.toggle('av-marker--selected', leader.selected);
       btn.classList.toggle('av-marker--ghost', leader.ghost);
-      btn.classList.toggle('av-marker--flip', side === 'left');
-      btn.classList.toggle('av-marker--above', side === 'above');
       btn.classList.remove('av-marker--cluster');
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -174,9 +233,9 @@ export class MarkerLayer {
       };
     } else {
       const text = `+${c.members.length}`;
-      if (dot.textContent !== text) dot.textContent = text;
+      if (num.textContent !== text) num.textContent = text;
       btn.classList.add('av-marker--cluster');
-      btn.classList.remove('av-marker--selected', 'av-marker--ghost', 'av-marker--flip', 'av-marker--above');
+      btn.classList.remove('av-marker--selected', 'av-marker--ghost');
       btn.setAttribute('aria-label', `${c.members.length} annotations close together. Open a list to choose one.`);
       btn.removeAttribute('aria-pressed');
       btn.onclick = (e) => {
@@ -230,8 +289,11 @@ export class MarkerLayer {
         items[(i - 1 + items.length) % items.length]?.focus();
       }
     };
-    const t = anchor.style.transform;
-    pop.style.transform = t;
+    // Opens beside the cluster's tag rather than on the structure.
+    const tag = anchor.children[2] as HTMLElement | undefined;
+    const r = tag?.getBoundingClientRect();
+    const host = this.el.getBoundingClientRect();
+    pop.style.transform = r ? `translate3d(${(r.left + r.width / 2 - host.left).toFixed(1)}px, ${(r.top + r.height / 2 - host.top).toFixed(1)}px, 0)` : anchor.style.transform;
     this.el.appendChild(pop);
     this.popover = pop;
     this.popoverOwner = key;
