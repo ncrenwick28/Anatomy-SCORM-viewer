@@ -353,6 +353,9 @@ test.describe.serial('SCORM package: build in the authoring app, then test the e
     expect(s.suspend.length).toBeLessThanOrEqual(4096);
     expect(s.suspend).toMatch(/^a1\|/);
     expect(s.rejected).toEqual([]);
+    // Completion score for LMSs that grade by score (Canvas)
+    expect(s.writes['cmi.core.score.raw']).toBe('100');
+    expect(s.writes['cmi.core.score.max']).toBe('100');
     expect(s.writes['cmi.core.session_time']).toMatch(/^\d{4}:\d{2}:\d{2}\.\d{2}$/);
     // Clicks inside the package start the active-time clock
     expect(s.writes['cmi.core.session_time']).not.toBe('0000:00:00.00');
